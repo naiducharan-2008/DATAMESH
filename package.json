@@ -20,9 +20,7 @@
   "type": "commonjs",
   "dependencies": {
     "express": "^5.2.1",
-    "minio": "^8.0.7",
     "multer": "^2.4.0",
     "ws": "^8.18.0"
   }
 }
-

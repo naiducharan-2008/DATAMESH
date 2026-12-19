@@ -1,50 +1,4 @@
-version: '3.8'
-
 services:
-  minio1:
-    image: 'bitnamilegacy/minio:latest'
-    ports:
-      - '9001:9000'
-    environment:
-      - MINIO_ROOT_USER=admin
-      - MINIO_ROOT_PASSWORD=admin12345
-      - MINIO_DISTRIBUTED_MODE_ENABLED=yes
-      - MINIO_DISTRIBUTED_NODES=minio1,minio2,minio3,minio4
-      - MINIO_SKIP_CLIENT=yes
-
-  minio2:
-    image: 'bitnamilegacy/minio:latest'
-    ports:
-      - '9002:9000'
-    environment:
-      - MINIO_ROOT_USER=admin
-      - MINIO_ROOT_PASSWORD=admin12345
-      - MINIO_DISTRIBUTED_MODE_ENABLED=yes
-      - MINIO_DISTRIBUTED_NODES=minio1,minio2,minio3,minio4
-      - MINIO_SKIP_CLIENT=yes
-
-  minio3:
-    image: 'bitnamilegacy/minio:latest'
-    ports:
-      - '9003:9000'
-    environment:
-      - MINIO_ROOT_USER=admin
-      - MINIO_ROOT_PASSWORD=admin12345
-      - MINIO_DISTRIBUTED_MODE_ENABLED=yes
-      - MINIO_DISTRIBUTED_NODES=minio1,minio2,minio3,minio4
-      - MINIO_SKIP_CLIENT=yes
-
-  minio4:
-    image: 'bitnamilegacy/minio:latest'
-    ports:
-      - '9004:9000'
-    environment:
-      - MINIO_ROOT_USER=admin
-      - MINIO_ROOT_PASSWORD=admin12345
-      - MINIO_DISTRIBUTED_MODE_ENABLED=yes
-      - MINIO_DISTRIBUTED_NODES=minio1,minio2,minio3,minio4
-      - MINIO_SKIP_CLIENT=yes
-
   app:
     build:
       context: .
@@ -55,15 +9,10 @@ services:
       - PORT=3000
       - HOST=0.0.0.0
       - NODE_ENV=production
-      - MINIO_ENDPOINT=minio1
-      - MINIO_PORT=9000
-      - MINIO_ACCESS_KEY=admin
-      - MINIO_SECRET_KEY=admin12345
-      - MINIO_BUCKET=data-mesh-bucket
-      - MINIO_NODE_ENDPOINTS=minio1:9000,minio2:9000,minio3:9000,minio4:9000
-    depends_on:
-      - minio1
-      - minio2
-      - minio3
-      - minio4
+    volumes:
+      - data-mesh-data:/usr/src/app/data
+    restart: unless-stopped
+
+volumes:
+  data-mesh-data:
 

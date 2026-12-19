@@ -156,6 +156,12 @@ function updateMetrics(overview = {}) {
   });
 }
 
+function formatUsagePercent(percent) {
+  if (percent === 0) return '0.0%';
+  if (percent < 0.001) return '<0.001%';
+  return `${percent.toFixed(percent < 0.1 ? 3 : 1)}%`;
+}
+
 function updateCapacity(nodes) {
   const tag = document.querySelector('.capacity-status-tag');
   const usage = document.querySelector('.usage-ring span');
@@ -164,12 +170,13 @@ function updateCapacity(nodes) {
 
   const totalUsed = nodes.reduce((acc, n) => acc + (n.usedBytes || 0), 0);
   const totalCap = nodes.reduce((acc, n) => acc + (n.capacityBytes || 0), 0);
-  const percent = totalCap > 0 ? ((totalUsed / totalCap) * 100).toFixed(1) : '0';
+  const percent = totalCap > 0 ? (totalUsed / totalCap) * 100 : 0;
+  const percentLabel = formatUsagePercent(percent);
 
-  if (usage) usage.textContent = `${percent}%`;
+  if (usage) usage.textContent = percentLabel;
   if (used) used.textContent = `${(totalUsed / (1024 * 1024)).toFixed(2)} MB`;
   if (available) available.textContent = `${((totalCap - totalUsed) / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-  if (tag) setStatusTag(tag, 'real', `${percent}% USED`);
+  if (tag) setStatusTag(tag, 'real', `${percentLabel} USED`);
 }
 
 function renderNodes(nodes) {
@@ -189,8 +196,9 @@ function renderNodes(nodes) {
     ];
     const [c1, c2] = glowColors[idx % glowColors.length];
     const usagePercent = node.capacityBytes > 0
-      ? ((node.usedBytes / node.capacityBytes) * 100).toFixed(1)
-      : '0';
+      ? (node.usedBytes / node.capacityBytes) * 100
+      : 0;
+    const usagePercentLabel = formatUsagePercent(usagePercent);
     return `
       <article class="node-card ${isOnline ? '' : 'offline'}" style="--glow-1:${c1};--glow-2:${c2};">
         <!-- Decorative scan line -->
@@ -217,7 +225,7 @@ function renderNodes(nodes) {
             <circle cx="40" cy="40" r="34" class="arc-track"/>
             <circle cx="40" cy="40" r="34" class="arc-fill" style="--pct:${usagePercent};" />
           </svg>
-          <span class="arc-label">${usagePercent}%</span>
+          <span class="arc-label">${usagePercentLabel}</span>
           <small class="arc-caption">CAPACITY</small>
         </div>
 
