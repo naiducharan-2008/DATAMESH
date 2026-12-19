@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const http = require('http');
 const path = require('path');
 const os = require('os');
+process.env.CORS_ORIGINS = 'https://charannaidu14.github.io';
 const config = require('../src/config');
 const { formatBytes, formatRate } = require('../src/utils/formatters');
 const activityService = require('../src/services/activity.service');
@@ -151,6 +152,29 @@ describe('DATA MESH Distributed Storage Tests', () => {
       const res = await makeRequest({ path: '/api/nodes', method: 'GET' });
       assert.strictEqual(res.status, 200);
       assert.strictEqual(res.json.length, 4);
+    });
+
+    test('API allows the configured GitHub Pages origin', async () => {
+      const res = await makeRequest({
+        path: '/api/nodes',
+        method: 'GET',
+        headers: { Origin: 'https://charannaidu14.github.io' }
+      });
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.headers['access-control-allow-origin'], 'https://charannaidu14.github.io');
+    });
+
+    test('API handles CORS preflight requests', async () => {
+      const res = await makeRequest({
+        path: '/api/nodes',
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://charannaidu14.github.io',
+          'Access-Control-Request-Method': 'POST'
+        }
+      });
+      assert.strictEqual(res.status, 204);
+      assert.strictEqual(res.headers['access-control-allow-methods'], 'GET, POST, DELETE, OPTIONS');
     });
 
     test('POST /api/nodes/:id/toggle toggles node status', async () => {

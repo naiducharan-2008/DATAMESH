@@ -32,7 +32,11 @@ const config = {
   server: {
     port: Number(process.env.PORT || 3000),
     host: process.env.HOST || '0.0.0.0',
-    nodeEnv: process.env.NODE_ENV || 'development'
+    nodeEnv: process.env.NODE_ENV || 'development',
+    corsOrigins: (process.env.CORS_ORIGINS || '')
+      .split(',')
+      .map(origin => origin.trim())
+      .filter(Boolean)
   },
   minio: {
     endpoint: process.env.MINIO_ENDPOINT || 'localhost',

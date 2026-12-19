@@ -37,6 +37,25 @@ The app is available at [http://localhost:3000](http://localhost:3000). Compose 
 docker compose down
 ```
 
+## Deploy the API to Render
+
+GitHub Pages serves only the static dashboard. The live dashboard API and WebSocket
+server can be deployed from this repository using the root `render.yaml` Blueprint.
+In Render, create a Blueprint from `charannaidu14/DATAMESH` on the `main` branch.
+The Blueprint uses a free web service in Singapore and allows browser API requests
+from `https://charannaidu14.github.io`.
+
+The dashboard is configured for the Blueprint service URL
+`https://datamesh-api-charannaidu14.onrender.com`. If Render assigns a different
+URL, update the `api-base-url` meta tag in `index.html` to `<service-url>/api`.
+GitHub Pages will then call the Render API for dashboard data and WebSocket updates.
+Local development continues to use the same-origin API.
+
+Render's free service sleeps after inactivity and has ephemeral storage. Uploaded
+objects and runtime changes are lost when the service restarts, redeploys, or spins
+down. Persistent local storage requires a paid Render service with a persistent
+disk mounted at `/opt/render/project/src/data`.
+
 ## Configuration
 
 Copy `.env.example` to `.env` if you want to change the defaults.
@@ -47,6 +66,7 @@ Copy `.env.example` to `.env` if you want to change the defaults.
 | `HOST` | `0.0.0.0` | Server bind address |
 | `NODE_ENV` | `development` | Node.js environment |
 | `POLL_INTERVAL_MS` | `15000` | Dashboard broadcast interval for connected WebSocket clients |
+| `CORS_ORIGINS` | *(empty)* | Comma-separated browser origins allowed to call the API and WebSocket |
 
 Uploads are limited to 100 MB per file.
 

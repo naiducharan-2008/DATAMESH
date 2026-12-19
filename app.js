@@ -1,6 +1,7 @@
 console.log('DATA MESH frontend loaded');
 
-const API_BASE = '/api';
+const configuredApiBase = document.querySelector('meta[name="api-base-url"]')?.content.trim();
+const API_BASE = location.hostname.endsWith('github.io') ? configuredApiBase || '/api' : '/api';
 
 const dashboardState = {
   connected: false,
@@ -672,7 +673,7 @@ let socket = null;
 if (typeof WebSocket !== 'undefined') {
   try {
     socket = new WebSocket(
-      `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
+      new URL('/ws', new URL(API_BASE, location.href)).href.replace(/^http/, 'ws')
     );
 
     socket.addEventListener('message', event => {

@@ -6,12 +6,27 @@ const objectsRoutes = require('./routes/objects.routes');
 const nodesRoutes = require('./routes/nodes.routes');
 const integrityRoutes = require('./routes/integrity.routes');
 const errorHandler = require('./middleware/errorHandler');
+const config = require('./config');
 
 const app = express();
+const allowedOrigins = new Set(config.server.corsOrigins);
 
 // Request logger for debugging
 app.use((req, res, next) => {
   console.log(`[REQ] ${req.method} ${req.path}`);
+  next();
+});
+
+app.use((req, res, next) => {
+  const origin = req.get('Origin');
+  if (origin && allowedOrigins.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
+
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
 });
 

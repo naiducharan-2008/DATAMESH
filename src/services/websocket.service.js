@@ -1,4 +1,5 @@
 const { WebSocketServer } = require('ws');
+const config = require('../config');
 
 class WebSocketService {
   constructor() {
@@ -8,7 +9,14 @@ class WebSocketService {
   }
 
   initialize(httpServer, path = '/ws') {
-    this.wss = new WebSocketServer({ server: httpServer, path });
+    const allowedOrigins = new Set(config.server.corsOrigins);
+    this.wss = new WebSocketServer({
+      server: httpServer,
+      path,
+      verifyClient: ({ origin }, done) => {
+        done(!origin || !allowedOrigins.size || allowedOrigins.has(origin));
+      }
+    });
 
     this.wss.on('connection', ws => {
       ws.isAlive = true;
