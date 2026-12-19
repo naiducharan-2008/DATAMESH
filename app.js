@@ -133,7 +133,7 @@ function renderDashboard(data) {
   }
 
   updateMetrics(data.overview || {});
-  updateCapacity(data.nodes || []);
+  updateCapacity(data.nodes || [], data.overview || {});
   renderNodes(data.nodes || []);
   renderObjects(data.objects || []);
   renderTopology(data.nodes || []);
@@ -163,8 +163,9 @@ function formatUsagePercent(percent) {
   return `${percent.toFixed(percent < 0.1 ? 3 : 1)}%`;
 }
 
-function updateCapacity(nodes) {
+function updateCapacity(nodes, overview = {}) {
   const tag = document.querySelector('.capacity-status-tag');
+  const ring = document.querySelector('.usage-ring');
   const usage = document.querySelector('.usage-ring span');
   const used = document.querySelector('.capacity-used');
   const available = document.querySelector('.capacity-available');
@@ -172,11 +173,13 @@ function updateCapacity(nodes) {
   const totalUsed = nodes.reduce((acc, n) => acc + (n.usedBytes || 0), 0);
   const totalCap = nodes.reduce((acc, n) => acc + (n.capacityBytes || 0), 0);
   const percent = totalCap > 0 ? (totalUsed / totalCap) * 100 : 0;
+  const ringPercent = Math.min(100, Math.max(0, percent));
   const percentLabel = formatUsagePercent(percent);
 
   if (usage) usage.textContent = percentLabel;
-  if (used) used.textContent = `${(totalUsed / (1024 * 1024)).toFixed(2)} MB`;
-  if (available) available.textContent = `${((totalCap - totalUsed) / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  if (ring) ring.style.setProperty('--usage-percent', `${ringPercent}%`);
+  if (used) used.textContent = overview.usedStorage ?? '—';
+  if (available) available.textContent = overview.availableStorage ?? '—';
   if (tag) setStatusTag(tag, 'real', `${percentLabel} USED`);
 }
 
