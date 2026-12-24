@@ -28,7 +28,7 @@ Copy `.env.example` to `.env` (never commit `.env` to Git):
 | `HOST` | `0.0.0.0` | Server bind address |
 | `NODE_ENV` | `development` | Node.js environment |
 | `POLL_INTERVAL_MS` | `15000` | Dashboard broadcast interval for connected admin WebSocket clients |
-| `CORS_ORIGINS` | *(empty)* | Comma-separated allowed browser origins (e.g. `https://charannaidu14.github.io`) |
+| `CORS_ORIGINS` | *(empty)* | Comma-separated allowed browser origins | |
 | `ADMIN_USERNAME` | *(required)* | Private administrator username (kept out of source code & Git) |
 | `ADMIN_PASSWORD` | *(required)* | Private administrator password (hashed with `scrypt` on startup) |
 | `SESSION_TTL_HOURS` | `24` | Session lifetime in hours |
@@ -47,7 +47,7 @@ npm test
 npm start
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+.
 
 - **User Access**: Use the **Create Account** or **Login** tab.
 - **Administrator Access**: Switch to the **Admin Portal** tab and sign in with the credentials configured in your private `.env`.
