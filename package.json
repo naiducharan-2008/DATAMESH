@@ -1,0 +1,26 @@
+{
+  "name": "data-mesh",
+  "version": "1.0.0",
+  "description": "Fault-tolerant distributed object storage operations system",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --check app.js && node --check src/server.js && node --test test/backend.test.js",
+    "dev": "node --watch src/server.js"
+  },
+  "keywords": [
+    "distributed-storage",
+    "fault-tolerance",
+    "replication",
+    "self-healing",
+    "object-storage"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "express": "^5.2.1",
+    "multer": "^2.4.0",
+    "ws": "^8.18.0"
+  }
+}
