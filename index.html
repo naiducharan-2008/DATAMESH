@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071322">
+  <meta name="description" content="DATA MESH — Secure distributed object storage with role-based authentication, file approval workflow, replication, and self-healing.">
+  <meta name="api-base-url" content="https://datamesh-api-charannaidu14.onrender.com/api">
+  <title>DATA MESH — Distributed Storage &amp; Approval Platform</title>
+  <link rel="stylesheet" href="style.css?v=2.0.0">
+</head>
+<body>
+  <!-- Initial Loading Overlay while checking active session -->
+  <div class="boot-screen" id="boot-screen" aria-live="polite">
+    <div class="boot-card">
+      <span class="brand-mark large" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <h2>DATA<span class="brand-accent">MESH</span></h2>
+      <div class="spinner"></div>
+      <p>Verifying session...</p>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       AUTHENTICATION GATE (No guest access allowed)
+       ========================================================= -->
+  <div class="auth-screen" id="auth-screen" hidden>
+    <div class="auth-ambient" aria-hidden="true"></div>
+    <div class="auth-container">
+      <aside class="auth-hero">
+        <div class="brand auth-brand">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>DATA<span class="brand-accent">MESH</span></span>
+        </div>
+        <p class="eyebrow">SECURE DISTRIBUTED OBJECT STORAGE</p>
+        <h1>Store, Review &amp; Protect Your Files</h1>
+        <p class="auth-hero-copy">
+          A fault-tolerant 4-node storage platform with permanent user accounts,
+          private uploads, administrator-controlled approval workflows, and live
+          SHA-256 integrity verification.
+        </p>
+
+        <div class="auth-feature-list">
+          <div class="auth-feature">
+            <span class="auth-feature-icon" aria-hidden="true">🔒</span>
+            <div>
+              <strong>Private Upload Gate</strong>
+              <span>Every upload stays private until reviewed and approved by the administrator.</span>
+            </div>
+          </div>
+          <div class="auth-feature">
+            <span class="auth-feature-icon" aria-hidden="true">▦</span>
+            <div>
+              <strong>3x Distributed Replication</strong>
+              <span>Approved files are replicated across healthy storage nodes with checksum protection.</span>
+            </div>
+          </div>
+          <div class="auth-feature">
+            <span class="auth-feature-icon" aria-hidden="true">◈</span>
+            <div>
+              <strong>Role-Based Security</strong>
+              <span>Strict backend permission enforcement between regular users and cluster administration.</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <section class="auth-panel panel" aria-label="Authentication">
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab active" data-auth-tab="login" role="tab" aria-selected="true">Login</button>
+          <button type="button" class="auth-tab" data-auth-tab="register" role="tab" aria-selected="false">Create Account</button>
+          <button type="button" class="auth-tab auth-tab-admin" data-auth-tab="admin" role="tab" aria-selected="false">Admin Portal</button>
+        </div>
+
+        <div class="auth-alert" id="auth-alert" hidden role="alert"></div>
+
+        <!-- User Login Form -->
+        <form id="login-form" class="auth-form" autocomplete="on" novalidate>
+          <div class="auth-form-header">
+            <h2>Welcome back</h2>
+            <p>Sign in with your account to access shared files and uploads.</p>
+          </div>
+          <label class="field">
+            <span>Email address</span>
+            <input type="email" id="login-email" name="email" placeholder="you@example.com" required autocomplete="email">
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <div class="password-input-wrap">
+              <input type="password" id="login-password" name="password" placeholder="Enter your password" required autocomplete="current-password">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="login-password" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="login-submit-btn">Login</button>
+          <div class="auth-switch-row">
+            <span>New to DATAMESH?</span>
+            <button type="button" class="link-btn" data-auth-tab="register">Create Account</button>
+          </div>
+          <div class="auth-switch-row subtle">
+            <span>Cluster administrator?</span>
+            <button type="button" class="link-btn" data-auth-tab="admin">Open Admin Login</button>
+          </div>
+        </form>
+
+        <!-- User Registration Form -->
+        <form id="register-form" class="auth-form" hidden autocomplete="on" novalidate>
+          <div class="auth-form-header">
+            <h2>Create your account</h2>
+            <p>Register as a regular user to upload files and browse approved content.</p>
+          </div>
+          <label class="field">
+            <span>Full name</span>
+            <input type="text" id="register-name" name="fullName" placeholder="Alex Rivera" required autocomplete="name">
+          </label>
+          <label class="field">
+            <span>Email address</span>
+            <input type="email" id="register-email" name="email" placeholder="alex@example.com" required autocomplete="email">
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <div class="password-input-wrap">
+              <input type="password" id="register-password" name="password" placeholder="At least 6 characters" required autocomplete="new-password">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="register-password" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>Confirm password</span>
+            <div class="password-input-wrap">
+              <input type="password" id="register-confirm" name="confirmPassword" placeholder="Re-enter your password" required autocomplete="new-password">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="register-confirm" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="register-submit-btn">Create Account</button>
+          <div class="auth-switch-row">
+            <span>Already have an account?</span>
+            <button type="button" class="link-btn" data-auth-tab="login">Login</button>
+          </div>
+        </form>
+
+        <!-- Dedicated Admin Login Form -->
+        <form id="admin-login-form" class="auth-form" hidden autocomplete="off" novalidate>
+          <div class="auth-form-header">
+            <span class="state-tag state-admin">RESTRICTED ACCESS</span>
+            <h2>Administrator Login</h2>
+            <p>Authorized cluster administrator entry point. Credentials are validated securely by the backend.</p>
+          </div>
+          <label class="field">
+            <span>Administrator username</span>
+            <input type="text" id="admin-username" name="username" placeholder="Enter admin username" required autocomplete="username">
+          </label>
+          <label class="field">
+            <span>Administrator password</span>
+            <div class="password-input-wrap">
+              <input type="password" id="admin-password" name="password" placeholder="Enter admin password" required autocomplete="current-password">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="admin-password" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="admin-submit-btn">Sign In to Admin Dashboard</button>
+          <div class="auth-switch-row">
+            <span>Regular user?</span>
+            <button type="button" class="link-btn" data-auth-tab="login">Return to User Login</button>
+          </div>
+          <div class="auth-switch-row">
+            <span>Need administrator access?</span>
+            <button type="button" class="link-btn" data-auth-tab="admin-register">Create Admin Account</button>
+          </div>
+        </form>
+
+        <!-- Administrator registration requires Founder Admin approval -->
+        <form id="admin-register-form" class="auth-form" hidden autocomplete="on" novalidate>
+          <div class="auth-form-header">
+            <span class="state-tag state-admin">FOUNDER APPROVAL REQUIRED</span>
+            <h2>Request an Admin Account</h2>
+            <p>Administrator access remains pending until approved by the Founder Admin.</p>
+          </div>
+          <label class="field">
+            <span>Full name</span>
+            <input type="text" id="admin-register-name" required autocomplete="name" maxlength="100">
+          </label>
+          <label class="field">
+            <span>Username</span>
+            <input type="text" id="admin-register-username" required autocomplete="username" minlength="3" maxlength="100">
+          </label>
+          <label class="field">
+            <span>Email address</span>
+            <input type="email" id="admin-register-email" required autocomplete="email">
+          </label>
+          <label class="field">
+            <span>Password (12 characters minimum)</span>
+            <div class="password-input-wrap">
+              <input type="password" id="admin-register-password" required autocomplete="new-password" minlength="12">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="admin-register-password" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="admin-register-submit">Submit Admin Request</button>
+          <div class="auth-switch-row">
+            <span>Already registered?</span>
+            <button type="button" class="link-btn" data-auth-tab="admin">Admin Login</button>
+          </div>
+        </form>
+
+        <form id="admin-invite-form" class="auth-form" hidden autocomplete="off" novalidate>
+          <div class="auth-form-header">
+            <span class="state-tag state-admin">ADMINISTRATOR INVITATION</span>
+            <h2>Activate Administrator Account</h2>
+            <p>Set your name and password to accept this one-time administrator invitation.</p>
+          </div>
+          <label class="field">
+            <span>Full name</span>
+            <input type="text" id="admin-invite-name" required autocomplete="name" maxlength="100">
+          </label>
+          <label class="field">
+            <span>Create password (12 characters minimum)</span>
+            <input type="password" id="admin-invite-password" required autocomplete="new-password" minlength="12">
+          </label>
+          <label class="field">
+            <span>Confirm password</span>
+            <input type="password" id="admin-invite-confirm" required autocomplete="new-password" minlength="12">
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="admin-invite-submit">Activate Administrator Account</button>
+          <div class="auth-switch-row">
+            <span>Already activated?</span>
+            <button type="button" class="link-btn" data-auth-tab="admin">Admin Login</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       AUTHENTICATED APPLICATION SHELL
+       ========================================================= -->
+  <div class="app-shell" id="app-shell" hidden>
+    <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-top-row">
+        <a class="brand" href="#overview" id="brand-home-link" aria-label="DATA MESH home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>DATA<span class="brand-accent">MESH</span></span>
+        </a>
+        <button type="button" class="mobile-close-btn" id="mobile-close-btn" aria-label="Close menu">✕</button>
+      </div>
+
+      <div class="workspace-label" id="sidebar-role-label">WORKSPACE</div>
+      <nav class="side-nav" id="sidebar-nav" aria-label="Dashboard sections">
+        <!-- Populated dynamically based on authenticated role -->
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="sidebar-note" id="sidebar-note">
+          <span class="note-icon" aria-hidden="true">i</span>
+          <div>
+            <strong id="sidebar-note-title">Private Upload System</strong>
+            <p id="sidebar-note-copy">Uploads require administrator approval before appearing in Shared Files.</p>
+          </div>
+        </div>
+        <div class="profile" id="sidebar-profile">
+          <span class="profile-mark" id="sidebar-avatar" aria-hidden="true">U</span>
+          <div class="profile-meta">
+            <strong id="sidebar-user-name">User</strong>
+            <small id="sidebar-user-role">Regular User</small>
+          </div>
+          <button type="button" class="icon-button" id="sidebar-logout-btn" title="Log out" aria-label="Log out">↪</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open menu">☰</button>
+          <div class="breadcrumb">
+            <span id="breadcrumb-root">Workspace</span>
+            <span class="breadcrumb-slash">/</span>
+            <strong id="breadcrumb-current">Overview</strong>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button class="button button-repair-all admin-only-el" id="quick-repair-btn" type="button" hidden>⚡ Heal &amp; Rebalance</button>
+          <span class="connection-badge" id="topbar-status-badge"><i aria-hidden="true"></i> Connected</span>
+
+          <!-- Notification Bell -->
+          <div class="notif-wrapper">
+            <button type="button" class="icon-button notif-bell-btn" id="notif-bell-btn" aria-label="Notifications" aria-expanded="false">
+              <span aria-hidden="true">🔔</span>
+              <span class="notif-badge" id="notif-badge" hidden>0</span>
+            </button>
+            <div class="notif-dropdown panel" id="notif-dropdown" hidden>
+              <div class="notif-dropdown-header">
+                <strong>Notifications</strong>
+                <button type="button" class="link-btn small" id="notif-mark-all-btn">Mark all read</button>
+              </div>
+              <div class="notif-dropdown-list" id="notif-dropdown-list"></div>
+              <div class="notif-dropdown-footer">
+                <button type="button" class="link-btn small" id="notif-view-all-btn">View all notifications</button>
+              </div>
+            </div>
+          </div>
+
+          <span class="top-avatar" id="topbar-avatar" aria-label="Account">U</span>
+          <button type="button" class="button button-muted btn-sm" id="topbar-logout-btn">Logout</button>
+        </div>
+      </header>
+
+      <main id="dashboard-main" class="dashboard-main">
+        <!-- Rendered dynamically for User Dashboard or Admin Dashboard views -->
+      </main>
+
+      <footer class="footer">
+        <span class="brand footer-brand">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>DATA<span class="brand-accent">MESH</span></span>
+        </span>
+        <span>Secure distributed object storage with admin-controlled file approval.</span>
+        <span class="footer-status" id="footer-status"><i></i> Session active</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODALS (Confirmation, Decline Reason, File Preview/Details, User Details)
+       ========================================================= -->
+  <div class="modal-overlay" id="modal-overlay" hidden>
+    <div class="modal-card panel" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h3 id="modal-title">Dialog</h3>
+        <button type="button" class="icon-button modal-close-btn" id="modal-close-btn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer" id="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- SVG gradient definitions for node arcs -->
+  <svg width="0" height="0" style="position:absolute;" aria-hidden="true">
+    <defs>
+      <linearGradient id="arc-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#00e5ff"/>
+        <stop offset="100%" stop-color="#a855f7"/>
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <!-- Toast notifications -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="app.js?v=2.1.0" defer></script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: datamesh-api-charannaidu14
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CORS_ORIGINS
+        value: https://naiducharan-2008.github.io
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_PORTAL_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: datamesh-postgres
+          property: connectionString
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_ENDPOINT
+        value: ""
+      - key: S3_REGION
+        value: us-east-1
+      - key: S3_PREFIX
+        value: data-mesh
+      - key: SESSION_TTL_HOURS
+        value: "24"
+
+databases:
+  - name: datamesh-postgres
+    databaseName: datamesh
+    plan: free
+    region: singapore
+    ipAllowList: []
