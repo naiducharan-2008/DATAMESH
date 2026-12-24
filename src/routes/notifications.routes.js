@@ -1,13 +1,20 @@
 const express = require('express');
 const router = express.Router();
 const notificationService = require('../services/notification.service');
+const authService = require('../services/auth.service');
 const { requireAuth } = require('../middleware/auth');
 
 router.use(requireAuth);
+router.use((req, res, next) => {
+  if (authService.isAdministrator(req.user) && !authService.hasPermission(req.user, 'view_dashboard')) {
+    return res.status(403).json({ error: 'Forbidden: view dashboard permission required.' });
+  }
+  return next();
+});
 
 router.get('/', (req, res) => {
   const unreadOnly = req.query.unread === 'true';
-  if (req.user.role === 'admin') {
+  if (authService.isAdministrator(req.user)) {
     return res.json({
       notifications: notificationService.getForAdmin({ limit: 100, unreadOnly }),
       unreadCount: notificationService.getUnreadCountForAdmin()

@@ -5,6 +5,15 @@ const activityService = require('./activity.service');
 const notificationService = require('./notification.service');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ADMIN_PERMISSIONS = [
+  'view_dashboard',
+  'manage_users',
+  'manage_uploads',
+  'manage_storage',
+  'view_activity',
+  'manage_settings',
+  'manage_administrators'
+];
 
 class AuthService {
   hashPassword(password) {
@@ -46,85 +55,616 @@ class AuthService {
   }
 
   isAdminConfigured() {
-    return Boolean(config.auth.adminUsername && config.auth.adminPassword);
+    return Boolean(
+      (config.auth.adminUsername && config.auth.adminPassword) ||
+      databaseService.getCollection('users').some(user => this.isAdministrator(user) && user.status === 'active')
+    );
   }
 
   initializeAdmin() {
     const users = databaseService.getCollection('users');
-    const sessions = databaseService.getCollection('sessions');
     const adminUsername = config.auth.adminUsername;
     const adminPassword = config.auth.adminPassword;
 
+    const existingPrimary = users.find(user => user.isPrimarySuperAdmin === true);
+    if (existingPrimary) {
+      let changed = false;
+      for (const user of users) {
+        if (user.role === 'super_admin' && user !== existingPrimary) {
+          user.role = 'admin';
+          user.updatedAt = new Date().toISOString();
+          changed = true;
+        }
+      }
+      if (changed) databaseService.save();
+      return this.sanitizeUser(existingPrimary);
+    }
+
+    const existingSuperAdmin = users.find(user => user.role === 'super_admin');
+    if (existingSuperAdmin) {
+      existingSuperAdmin.isPrimarySuperAdmin = true;
+      for (const user of users) {
+        if (user.role === 'super_admin' && user !== existingSuperAdmin) {
+          user.role = 'admin';
+          user.updatedAt = new Date().toISOString();
+        }
+      }
+      databaseService.save();
+      return this.sanitizeUser(existingSuperAdmin);
+    }
+
     if (!adminUsername || !adminPassword) {
-      console.warn('[Auth] ADMIN_USERNAME or ADMIN_PASSWORD is not configured in environment. Admin login is disabled until configured.');
+      console.warn('[Auth] ADMIN_USERNAME or ADMIN_PASSWORD is not configured. Super Admin bootstrap is disabled.');
       return null;
     }
 
     const normalizedUsername = adminUsername.trim();
-    const now = new Date().toISOString();
-
-    // Ensure only ONE authorized administrator account is active
-    let targetAdmin = null;
-    let changed = false;
-
-    for (const user of users) {
-      if (user.role === 'admin') {
-        if (user.username === normalizedUsername) {
-          targetAdmin = user;
-        } else {
-          // Deactivate any previously configured different admin account
-          if (user.status !== 'suspended') {
-            user.status = 'suspended';
-            user.updatedAt = now;
-            changed = true;
-          }
-          // Revoke its sessions
-          for (let i = sessions.length - 1; i >= 0; i--) {
-            if (sessions[i].userId === user.id) {
-              sessions.splice(i, 1);
-              changed = true;
-            }
-          }
-        }
-      }
-    }
-
-    if (!targetAdmin) {
-      targetAdmin = {
-        id: 'usr_admin_primary',
-        fullName: 'Cluster Administrator',
-        email: normalizedUsername,
-        username: normalizedUsername,
-        passwordHash: this.hashPassword(adminPassword),
-        role: 'admin',
-        status: 'active',
-        createdAt: now,
-        lastLoginAt: null,
-        updatedAt: now
-      };
-      // Avoid ID collision if another record somehow has that id
-      if (users.some(u => u.id === targetAdmin.id)) {
-        targetAdmin.id = databaseService.generateId('adm');
-      }
-      users.push(targetAdmin);
-      changed = true;
-    } else {
-      if (targetAdmin.status !== 'active') {
-        targetAdmin.status = 'active';
-        changed = true;
-      }
-      if (!this.verifyPassword(adminPassword, targetAdmin.passwordHash)) {
-        targetAdmin.passwordHash = this.hashPassword(adminPassword);
-        targetAdmin.updatedAt = now;
-        changed = true;
-      }
-    }
-
-    if (changed) {
+    const legacyAdmin = users.find(user => user.role === 'admin' && user.username === normalizedUsername);
+    if (legacyAdmin) {
+      legacyAdmin.role = 'super_admin';
+      legacyAdmin.isPrimarySuperAdmin = true;
+      legacyAdmin.permissions = [...ADMIN_PERMISSIONS];
       databaseService.save();
+      return this.sanitizeUser(legacyAdmin);
     }
 
-    return this.sanitizeUser(targetAdmin);
+    const now = new Date().toISOString();
+    const primary = {
+      id: 'usr_super_admin_primary',
+      fullName: 'DATA MESH Super Administrator',
+      email: normalizedUsername.toLowerCase(),
+      username: normalizedUsername,
+      passwordHash: this.hashPassword(adminPassword),
+      role: 'super_admin',
+      permissions: [...ADMIN_PERMISSIONS],
+      isPrimarySuperAdmin: true,
+      status: 'active',
+      createdAt: now,
+      lastLoginAt: null,
+      updatedAt: now
+    };
+    if (users.some(user => user.id === primary.id)) {
+      primary.id = databaseService.generateId('adm');
+    }
+    users.push(primary);
+    databaseService.save();
+    return this.sanitizeUser(primary);
+  }
+
+  isAdministrator(user) {
+    return Boolean(user && ['admin', 'super_admin'].includes(user.role));
+  }
+
+  hasPermission(user, permission) {
+    if (this.isPrimarySuperAdmin(user)) return true;
+    return this.isAdministrator(user) && Array.isArray(user.permissions) && user.permissions.includes(permission);
+  }
+
+  isPrimarySuperAdmin(user) {
+    return user?.role === 'super_admin' && user.isPrimarySuperAdmin === true;
+  }
+
+  isManagedBy(user, manager) {
+    if (!user || !manager || user.id === manager.id || !this.isAdministrator(user)) return false;
+    if (this.isPrimarySuperAdmin(manager)) return !user.isPrimarySuperAdmin;
+
+    const users = databaseService.getCollection('users');
+    let parentId = user.parentAdminId || user.createdBy || null;
+    const visited = new Set();
+    while (parentId && !visited.has(parentId)) {
+      if (parentId === manager.id) return true;
+      visited.add(parentId);
+      const parent = users.find(candidate => candidate.id === parentId);
+      parentId = parent?.parentAdminId || parent?.createdBy || null;
+    }
+    return false;
+  }
+
+  getAdministrators(actor = null) {
+    const users = databaseService.getCollection('users');
+    const loginActivity = databaseService.getCollection('loginActivity');
+    return users
+      .filter(user => this.isAdministrator(user) && (!actor || this.isManagedBy(user, actor) || this.isPrimarySuperAdmin(user) && this.isPrimarySuperAdmin(actor)))
+      .map(user => {
+        const safe = this.sanitizeUser(user);
+        const creator = users.find(candidate => candidate.id === user.createdBy);
+        const manager = users.find(candidate => candidate.id === user.parentAdminId);
+        return {
+          ...safe,
+          createdByName: creator?.fullName || (user.isPrimarySuperAdmin ? 'System' : 'Unknown'),
+          parentAdminName: manager?.fullName || null,
+          loginHistory: loginActivity.filter(entry => entry.userId === user.id).slice(0, 20)
+        };
+      })
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  }
+
+  getAdminInvitations(actor = null) {
+    const now = Date.now();
+    const users = databaseService.getCollection('users');
+    return databaseService.getCollection('adminInvitations')
+      .filter(invite => {
+        if (invite.acceptedAt || invite.revokedAt || Date.parse(invite.expiresAt) <= now) return false;
+        if (!actor || this.isPrimarySuperAdmin(actor)) return true;
+        const creator = users.find(user => user.id === (invite.parentAdminId || invite.createdBy));
+        return Boolean(creator && (creator.id === actor.id || this.isManagedBy(creator, actor)));
+      })
+      .map(({ tokenHash, ...invite }) => invite);
+  }
+
+  createAdministrator({ fullName, username, email, password, permissions = [], createdBy }) {
+    const cleanName = String(fullName || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanUsername = String(username || '').trim();
+    const rawPassword = String(password || '');
+
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      const err = new Error('Administrator name must be 2–100 characters.');
+      err.status = 400;
+      throw err;
+    }
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      const err = new Error('Please provide a valid administrator email address.');
+      err.status = 400;
+      throw err;
+    }
+    if (cleanUsername.length < 3 || cleanUsername.length > 100) {
+      const err = new Error('Administrator username must be 3–100 characters.');
+      err.status = 400;
+      throw err;
+    }
+    if (rawPassword.length < 12) {
+      const err = new Error('Administrator passwords must be at least 12 characters long.');
+      err.status = 400;
+      throw err;
+    }
+    if (!Array.isArray(permissions) || permissions.some(permission => !ADMIN_PERMISSIONS.includes(permission))) {
+      const err = new Error('One or more administrator permissions are invalid.');
+      err.status = 400;
+      throw err;
+    }
+    const grantedPermissions = [...new Set(permissions)];
+    if (!this.isPrimarySuperAdmin(createdBy) && grantedPermissions.some(permission => !this.hasPermission(createdBy, permission))) {
+      const err = new Error('You cannot grant permissions that you do not have.');
+      err.status = 403;
+      throw err;
+    }
+
+    const users = databaseService.getCollection('users');
+    const normalizedUsername = cleanUsername.toLowerCase();
+    const invitations = databaseService.getCollection('adminInvitations');
+    const identifierInUse = value => users.some(user =>
+      user.email?.toLowerCase() === value || user.username?.toLowerCase() === value
+    );
+    if (
+      identifierInUse(cleanEmail) ||
+      identifierInUse(normalizedUsername) ||
+      invitations.some(invite =>
+        [cleanEmail, normalizedUsername].includes(invite.email) &&
+        !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > Date.now()
+      )
+    ) {
+      const err = new Error('An account already uses this email address or username.');
+      err.status = 409;
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const user = {
+      id: databaseService.generateId('adm'),
+      fullName: cleanName,
+      email: cleanEmail,
+      username: cleanUsername,
+      passwordHash: this.hashPassword(rawPassword),
+      role: 'admin',
+      permissions: grantedPermissions,
+      status: 'active',
+      isPrimarySuperAdmin: false,
+      createdBy: createdBy.id,
+      parentAdminId: createdBy.id,
+      createdAt: now,
+      lastLoginAt: null,
+      updatedAt: now
+    };
+    users.push(user);
+    databaseService.save();
+    activityService.recordActivity({
+      type: 'administrator created',
+      status: 'ok',
+      message: `Administrator account created for ${user.email}`,
+      actorId: createdBy.id,
+      actorName: createdBy.fullName,
+      actorRole: createdBy.role
+    });
+    return this.sanitizeUser(user);
+  }
+
+  removeAdministrator(userId, actor) {
+    const users = databaseService.getCollection('users');
+    const user = users.find(candidate => candidate.id === userId && this.isAdministrator(candidate));
+    if (!user || !this.isManagedBy(user, actor)) {
+      const err = new Error('Administrator not found or outside your management hierarchy.');
+      err.status = 404;
+      throw err;
+    }
+    if (user.status === 'removed') {
+      const err = new Error('This administrator account has already been removed.');
+      err.status = 409;
+      throw err;
+    }
+
+    const previousManagerId = user.parentAdminId || user.createdBy || null;
+    const now = new Date().toISOString();
+    user.status = 'removed';
+    user.removedAt = now;
+    user.removedBy = actor.id;
+    user.updatedAt = now;
+
+    for (const subordinate of users) {
+      if (subordinate.parentAdminId === user.id || (!subordinate.parentAdminId && subordinate.createdBy === user.id)) {
+        subordinate.parentAdminId = previousManagerId;
+      }
+    }
+    for (const invitation of databaseService.getCollection('adminInvitations')) {
+      if ((invitation.parentAdminId || invitation.createdBy) === user.id && !invitation.acceptedAt && !invitation.revokedAt) {
+        invitation.revokedAt = now;
+      }
+    }
+    const sessions = databaseService.getCollection('sessions');
+    for (let index = sessions.length - 1; index >= 0; index--) {
+      if (sessions[index].userId === user.id) sessions.splice(index, 1);
+    }
+    databaseService.save();
+    activityService.recordActivity({
+      type: 'administrator removed',
+      status: 'warning',
+      message: `Administrator ${user.email} removed; direct reports were reassigned to the previous manager.`,
+      actorId: actor.id,
+      actorName: actor.fullName,
+      actorRole: actor.role
+    });
+    return this.sanitizeUser(user);
+  }
+
+  createAdminInvitation({ email, fullName = '', role = 'admin', permissions = [], createdBy }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(fullName || '').trim();
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      const err = new Error('Please provide a valid administrator email address.');
+      err.status = 400;
+      throw err;
+    }
+    if (cleanName.length > 100) {
+      const err = new Error('Administrator name must be 100 characters or fewer.');
+      err.status = 400;
+      throw err;
+    }
+    if (role !== 'admin') {
+      const err = new Error('New administrator accounts must use the Administrator role.');
+      err.status = 400;
+      throw err;
+    }
+    if (!Array.isArray(permissions) || permissions.some(permission => !ADMIN_PERMISSIONS.includes(permission))) {
+      const err = new Error('One or more administrator permissions are invalid.');
+      err.status = 400;
+      throw err;
+    }
+    if (!this.isPrimarySuperAdmin(createdBy) && permissions.some(permission => !this.hasPermission(createdBy, permission))) {
+      const err = new Error('You cannot grant permissions that you do not have.');
+      err.status = 403;
+      throw err;
+    }
+
+    const users = databaseService.getCollection('users');
+    const invitations = databaseService.getCollection('adminInvitations');
+    if (users.some(user => user.email?.toLowerCase() === cleanEmail || user.username?.toLowerCase() === cleanEmail)) {
+      const err = new Error('An account already uses this email address.');
+      err.status = 409;
+      throw err;
+    }
+    if (invitations.some(invite => invite.email === cleanEmail && !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > Date.now())) {
+      const err = new Error('An active invitation already exists for this email address.');
+      err.status = 409;
+      throw err;
+    }
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const now = Date.now();
+    const invitation = {
+      id: databaseService.generateId('invite'),
+      email: cleanEmail,
+      fullName: cleanName,
+      role: 'admin',
+      permissions: [...new Set(permissions)],
+      tokenHash: this.hashToken(token),
+      createdBy: createdBy.id,
+      parentAdminId: createdBy.id,
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+      acceptedAt: null,
+      revokedAt: null
+    };
+    invitations.unshift(invitation);
+    databaseService.save();
+    activityService.recordActivity({
+      type: 'administrator invited',
+      status: 'ok',
+      message: `Administrator invitation created for ${cleanEmail}`,
+      actorId: createdBy.id,
+      actorName: createdBy.fullName,
+      actorRole: createdBy.role
+    });
+    const { tokenHash, ...safeInvitation } = invitation;
+    return { invitation: safeInvitation, token };
+  }
+
+  acceptAdminInvitation({ token, fullName, password }) {
+    const rawToken = String(token || '');
+    const cleanName = String(fullName || '').trim();
+    const rawPassword = String(password || '');
+    const invitation = databaseService.getCollection('adminInvitations')
+      .find(item => item.tokenHash === this.hashToken(rawToken));
+    if (!invitation || invitation.acceptedAt || invitation.revokedAt || Date.parse(invitation.expiresAt) <= Date.now()) {
+      const err = new Error('This administrator invitation is invalid, expired, or already used.');
+      err.status = 400;
+      throw err;
+    }
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      const err = new Error('Please provide your full name (2–100 characters).');
+      err.status = 400;
+      throw err;
+    }
+    if (rawPassword.length < 12) {
+      const err = new Error('Administrator passwords must be at least 12 characters long.');
+      err.status = 400;
+      throw err;
+    }
+    const managerId = invitation.parentAdminId || invitation.createdBy;
+    const manager = databaseService.getCollection('users').find(item => item.id === managerId && this.isAdministrator(item) && item.status === 'active');
+    if (!manager) {
+      const err = new Error('This administrator invitation is no longer authorized.');
+      err.status = 403;
+      throw err;
+    }
+    if (!this.isPrimarySuperAdmin(manager) && invitation.permissions.some(permission => !this.hasPermission(manager, permission))) {
+      const err = new Error('This administrator invitation grants permissions no longer held by its manager.');
+      err.status = 403;
+      throw err;
+    }
+    const users = databaseService.getCollection('users');
+    if (users.some(user => user.email?.toLowerCase() === invitation.email || user.username?.toLowerCase() === invitation.email)) {
+      const err = new Error('An account already uses this email address.');
+      err.status = 409;
+      throw err;
+    }
+    const now = new Date().toISOString();
+    const user = {
+      id: databaseService.generateId('adm'),
+      fullName: cleanName,
+      email: invitation.email,
+      username: invitation.email,
+      passwordHash: this.hashPassword(rawPassword),
+      role: 'admin',
+      permissions: invitation.permissions,
+      isPrimarySuperAdmin: false,
+      status: 'active',
+      createdBy: invitation.createdBy,
+      parentAdminId: managerId,
+      createdAt: now,
+      lastLoginAt: null,
+      updatedAt: now
+    };
+    users.push(user);
+    invitation.acceptedAt = now;
+    databaseService.save();
+    this.recordLoginEvent({
+      userId: user.id,
+      role: user.role,
+      emailOrUsername: user.email,
+      fullName: user.fullName,
+      eventType: 'admin_invitation_accepted'
+    });
+    activityService.recordActivity({
+      type: 'administrator created',
+      status: 'ok',
+      message: `Administrator account created for ${user.email}`,
+      actorId: user.id,
+      actorName: user.fullName,
+      actorRole: user.role
+    });
+    return this.sanitizeUser(user);
+  }
+
+  updateAdministrator(userId, { fullName, username, email, password, role, permissions, status }, actor) {
+    const users = databaseService.getCollection('users');
+    const user = users.find(item => item.id === userId && this.isAdministrator(item));
+    if (!user || !this.isManagedBy(user, actor)) {
+      const err = new Error('Administrator not found or outside your management hierarchy.');
+      err.status = 404;
+      throw err;
+    }
+    if (user.status === 'removed') {
+      const err = new Error('Removed administrator accounts cannot be edited.');
+      err.status = 403;
+      throw err;
+    }
+    if (role !== undefined && role !== 'admin') {
+      const err = new Error('Administrator accounts cannot be promoted to Super Admin.');
+      err.status = 400;
+      throw err;
+    }
+    if (status !== undefined && !['active', 'suspended'].includes(status)) {
+      const err = new Error('Status must be active or suspended.');
+      err.status = 400;
+      throw err;
+    }
+    if (permissions !== undefined && (!Array.isArray(permissions) || permissions.some(permission => !ADMIN_PERMISSIONS.includes(permission)))) {
+      const err = new Error('One or more administrator permissions are invalid.');
+      err.status = 400;
+      throw err;
+    }
+    if (permissions !== undefined && !this.isPrimarySuperAdmin(actor) && permissions.some(permission => !this.hasPermission(actor, permission))) {
+      const err = new Error('You cannot grant permissions that you do not have.');
+      err.status = 403;
+      throw err;
+    }
+    const cleanName = fullName === undefined ? undefined : String(fullName || '').trim();
+    const cleanUsername = username === undefined ? undefined : String(username || '').trim();
+    const cleanEmail = email === undefined ? undefined : String(email || '').trim().toLowerCase();
+    const rawPassword = password === undefined ? undefined : String(password || '');
+    if (cleanName !== undefined && (cleanName.length < 2 || cleanName.length > 100)) {
+      const err = new Error('Administrator name must be 2–100 characters.');
+      err.status = 400;
+      throw err;
+    }
+    if (cleanUsername !== undefined && (cleanUsername.length < 3 || cleanUsername.length > 100)) {
+      const err = new Error('Administrator username must be 3–100 characters.');
+      err.status = 400;
+      throw err;
+    }
+    if (cleanEmail !== undefined && !EMAIL_REGEX.test(cleanEmail)) {
+      const err = new Error('Please provide a valid administrator email address.');
+      err.status = 400;
+      throw err;
+    }
+    if (rawPassword !== undefined && rawPassword.length < 12) {
+      const err = new Error('Administrator passwords must be at least 12 characters long.');
+      err.status = 400;
+      throw err;
+    }
+    const newIdentifiers = [cleanUsername?.toLowerCase(), cleanEmail].filter(Boolean);
+    if (users.some(other => other.id !== user.id && newIdentifiers.some(identifier =>
+      other.email?.toLowerCase() === identifier || other.username?.toLowerCase() === identifier
+    ))) {
+      const err = new Error('That email address or username is already in use.');
+      err.status = 409;
+      throw err;
+    }
+    if (newIdentifiers.length && databaseService.getCollection('adminInvitations').some(invite =>
+      newIdentifiers.includes(invite.email) && !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > Date.now()
+    )) {
+      const err = new Error('That email address has an active administrator invitation.');
+      err.status = 409;
+      throw err;
+    }
+
+    let credentialsChanged = false;
+    if (cleanName !== undefined) user.fullName = cleanName;
+    if (cleanUsername !== undefined && cleanUsername !== user.username) {
+      user.username = cleanUsername;
+      credentialsChanged = true;
+    }
+    if (cleanEmail !== undefined && cleanEmail !== user.email) {
+      user.email = cleanEmail;
+      credentialsChanged = true;
+    }
+    if (rawPassword !== undefined) {
+      user.passwordHash = this.hashPassword(rawPassword);
+      credentialsChanged = true;
+    }
+    if (role !== undefined) user.role = 'admin';
+    if (permissions !== undefined) {
+      user.permissions = [...new Set(permissions)];
+    }
+    if (status !== undefined) user.status = status;
+    user.updatedAt = new Date().toISOString();
+
+    if (user.status === 'suspended' || credentialsChanged) {
+      const sessions = databaseService.getCollection('sessions');
+      for (let index = sessions.length - 1; index >= 0; index--) {
+        if (sessions[index].userId === user.id) sessions.splice(index, 1);
+      }
+    }
+    databaseService.save();
+    activityService.recordActivity({
+      type: 'administrator updated',
+      status: user.status === 'active' ? 'ok' : 'warning',
+      message: `Administrator ${user.email} updated (role=${user.role}, status=${user.status})`,
+      actorId: actor.id,
+      actorName: actor.fullName,
+      actorRole: actor.role
+    });
+    return this.sanitizeUser(user);
+  }
+
+  revokeAdminInvitation(invitationId, actor) {
+    const invitation = databaseService.getCollection('adminInvitations').find(item => item.id === invitationId);
+    const managerId = invitation && (invitation.parentAdminId || invitation.createdBy);
+    const manager = managerId && databaseService.getCollection('users').find(user => user.id === managerId);
+    if (!invitation || invitation.acceptedAt || invitation.revokedAt || !manager || !(manager.id === actor.id || this.isManagedBy(manager, actor))) {
+      const err = new Error('Active administrator invitation not found or outside your management hierarchy.');
+      err.status = 404;
+      throw err;
+    }
+    invitation.revokedAt = new Date().toISOString();
+    databaseService.save();
+    activityService.recordActivity({
+      type: 'administrator invitation revoked',
+      status: 'warning',
+      message: `Administrator invitation for ${invitation.email} revoked`,
+      actorId: actor.id,
+      actorName: actor.fullName,
+      actorRole: actor.role
+    });
+    return { success: true };
+  }
+
+  updatePrimaryCredentials({ currentPassword, username, password }, actor) {
+    const user = databaseService.getCollection('users').find(item => item.id === actor.id && item.isPrimarySuperAdmin);
+    if (!user || !this.verifyPassword(String(currentPassword || ''), user.passwordHash)) {
+      const err = new Error('Current Super Admin password is incorrect.');
+      err.status = 401;
+      throw err;
+    }
+    const hasUsername = username !== undefined;
+    const hasPassword = password !== undefined;
+    if (!hasUsername && !hasPassword) {
+      const err = new Error('Provide a new username, password, or both.');
+      err.status = 400;
+      throw err;
+    }
+    const cleanUsername = hasUsername ? String(username || '').trim() : null;
+    const rawPassword = hasPassword ? String(password || '') : null;
+    if (hasUsername) {
+      if (cleanUsername.length < 3 || cleanUsername.length > 100) {
+        const err = new Error('Username must be 3–100 characters.');
+        err.status = 400;
+        throw err;
+      }
+      if (databaseService.getCollection('users').some(other => other.id !== user.id && (other.username?.toLowerCase() === cleanUsername.toLowerCase() || other.email?.toLowerCase() === cleanUsername.toLowerCase()))) {
+        const err = new Error('That username is already in use.');
+        err.status = 409;
+        throw err;
+      }
+    }
+    if (hasPassword) {
+      if (rawPassword.length < 12) {
+        const err = new Error('New administrator passwords must be at least 12 characters long.');
+        err.status = 400;
+        throw err;
+      }
+    }
+    if (hasUsername) {
+      user.username = cleanUsername;
+      user.email = cleanUsername.toLowerCase();
+    }
+    if (hasPassword) user.passwordHash = this.hashPassword(rawPassword);
+    user.updatedAt = new Date().toISOString();
+    databaseService.save();
+    const sessions = databaseService.getCollection('sessions');
+    for (let index = sessions.length - 1; index >= 0; index--) {
+      if (sessions[index].userId === user.id) sessions.splice(index, 1);
+    }
+    databaseService.save();
+    activityService.recordActivity({
+      type: 'primary administrator credentials changed',
+      status: 'warning',
+      message: 'Primary Super Admin credentials were explicitly changed.',
+      actorId: user.id,
+      actorName: user.fullName,
+      actorRole: user.role
+    });
+    return this.sanitizeUser(user);
   }
 
   recordLoginEvent({ userId = null, role = 'user', emailOrUsername, fullName = null, eventType, ip = null, userAgent = null }) {
@@ -230,9 +770,19 @@ class AuthService {
     }
 
     const users = databaseService.getCollection('users');
-    const existing = users.find(u => u.email && u.email.toLowerCase() === cleanEmail);
+    const existing = users.find(u =>
+      u.email?.toLowerCase() === cleanEmail || u.username?.toLowerCase() === cleanEmail
+    );
     if (existing) {
       const err = new Error('An account with this email address already exists.');
+      err.status = 409;
+      throw err;
+    }
+    const pendingInvitation = databaseService.getCollection('adminInvitations').some(invite =>
+      invite.email === cleanEmail && !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > Date.now()
+    );
+    if (pendingInvitation) {
+      const err = new Error('This email address is reserved for an administrator invitation.');
       err.status = 409;
       throw err;
     }
@@ -376,17 +926,15 @@ class AuthService {
       throw err;
     }
 
-    this.initializeAdmin();
-
     const users = databaseService.getCollection('users');
-    const admin = users.find(
-      u => u.role === 'admin' && u.status === 'active' && u.username === config.auth.adminUsername
-    );
+    const admin = users.find(user => {
+      if (!this.isAdministrator(user) || user.status !== 'active') return false;
+      const usernameMatches = this.safeEqualStrings(cleanUsername, user.username) ||
+        (user.email && user.email.toLowerCase() === cleanUsername.toLowerCase());
+      return usernameMatches && this.verifyPassword(rawPassword, user.passwordHash);
+    });
 
-    const usernameMatches = this.safeEqualStrings(cleanUsername, config.auth.adminUsername);
-    const passwordMatches = admin && this.verifyPassword(rawPassword, admin.passwordHash);
-
-    if (!usernameMatches || !passwordMatches) {
+    if (!admin) {
       this.recordLoginEvent({
         userId: null,
         role: 'admin',
@@ -409,7 +957,7 @@ class AuthService {
 
     this.recordLoginEvent({
       userId: admin.id,
-      role: 'admin',
+      role: admin.role,
       emailOrUsername: admin.username,
       fullName: admin.fullName,
       eventType: 'admin_login',
@@ -423,7 +971,7 @@ class AuthService {
       message: `Administrator (${admin.username}) signed in to the control panel`,
       actorId: admin.id,
       actorName: admin.fullName,
-      actorRole: 'admin'
+      actorRole: admin.role
     });
 
     return {
@@ -466,7 +1014,7 @@ class AuthService {
       this.recordLoginEvent({
         userId: user.id,
         role: user.role,
-        emailOrUsername: user.role === 'admin' ? user.username : user.email,
+        emailOrUsername: this.isAdministrator(user) ? user.username : user.email,
         fullName: user.fullName,
         eventType: 'logout',
         ip,
@@ -537,7 +1085,7 @@ class AuthService {
       err.status = 404;
       throw err;
     }
-    if (user.role === 'admin') {
+    if (this.isAdministrator(user)) {
       const err = new Error('Cannot modify status of the administrator account.');
       err.status = 403;
       throw err;

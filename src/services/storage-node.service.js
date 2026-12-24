@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const config = require('../config');
 const activityService = require('./activity.service');
 const databaseService = require('./database.service');
+const objectStore = require('./s3-object-store.service');
 const { formatBytes } = require('../utils/formatters');
 
 function sanitizeFileName(name) {
@@ -134,6 +135,14 @@ class StorageNodeService {
 
   loadMetadata() {
     this.objects.clear();
+    let importedLocalMetadata = false;
+    if (objectStore.isEnabled()) {
+      const savedObjects = databaseService.getCollection('storageObjects');
+      for (const item of savedObjects) {
+        if (item && item.name) this.objects.set(item.name, item);
+      }
+    }
+
     try {
       if (fs.existsSync(this.metadataFile)) {
         const raw = fs.readFileSync(this.metadataFile, 'utf8');
@@ -145,7 +154,10 @@ class StorageNodeService {
               if (!item.approvalStatus) {
                 item.approvalStatus = 'approved';
               }
-              this.objects.set(item.name, item);
+              if (!this.objects.has(item.name)) {
+                this.objects.set(item.name, item);
+                importedLocalMetadata = true;
+              }
             }
           }
         }
@@ -153,9 +165,18 @@ class StorageNodeService {
     } catch (err) {
       console.warn('[StorageNode] Could not load metadata:', err.message);
     }
+    if (objectStore.isEnabled() && importedLocalMetadata) this.saveMetadata();
   }
 
   saveMetadata() {
+    if (objectStore.isEnabled()) {
+      const savedObjects = databaseService.getCollection('storageObjects');
+      savedObjects.length = 0;
+      for (const meta of this.objects.values()) savedObjects.push(meta);
+      databaseService.save();
+      return;
+    }
+
     try {
       const dir = path.dirname(this.metadataFile);
       if (!fs.existsSync(dir)) {
@@ -178,6 +199,49 @@ class StorageNodeService {
     this.initialized = true;
     this.initializedBaseDir = this.baseDir;
     console.log(`[StorageNode] Initialized ${this.nodes.length} distributed nodes in ${this.baseDir}`);
+  }
+
+  async initializeObjectStorage() {
+    this.initialize();
+    objectStore.validateConfiguration();
+    if (!objectStore.isEnabled()) return;
+
+    let migrated = 0;
+    for (const meta of this.objects.values()) {
+      const key = meta.storageKey || `objects/${sanitizeFileName(meta.name)}`;
+      if (await objectStore.exists(key)) {
+        if (meta.storageKey !== key) {
+          meta.storageKey = key;
+          migrated++;
+        }
+        continue;
+      }
+
+      const buffer = this.readLocalObject(meta);
+      if (!buffer) {
+        throw new Error(`Cannot migrate "${meta.name}" to S3: no intact local replica is available.`);
+      }
+      await objectStore.put(key, buffer, meta.mimeType || 'application/octet-stream');
+      meta.storageKey = key;
+      migrated++;
+    }
+    if (migrated) this.saveMetadata();
+  }
+
+  readLocalObject(meta) {
+    for (const nodeId of meta.replicas || []) {
+      const filePath = this.getReplicaPath(nodeId, meta.name);
+      if (!fs.existsSync(filePath)) continue;
+      const buffer = fs.readFileSync(filePath);
+      if (!meta.sha256 || crypto.createHash('sha256').update(buffer).digest('hex') === meta.sha256) {
+        return buffer;
+      }
+    }
+    return null;
+  }
+
+  isObjectStorageEnabled() {
+    return objectStore.isEnabled();
   }
 
   recalculateNodeUsage() {
@@ -279,6 +343,11 @@ class StorageNodeService {
     const targetNodes = sorted.slice(0, targetCount);
 
     const replicas = [];
+    const storageKey = `objects/${safeName}`;
+    if (objectStore.isEnabled()) {
+      await objectStore.put(storageKey, buffer, extraMeta.mimeType || 'application/octet-stream');
+    }
+
     for (const node of targetNodes) {
       const filePath = this.getReplicaPath(node.id, safeName);
       fs.writeFileSync(filePath, buffer);
@@ -299,6 +368,7 @@ class StorageNodeService {
       lastModified: new Date().toISOString(),
       status: 'available',
       approvalStatus: extraMeta.approvalStatus || 'approved',
+      ...(objectStore.isEnabled() ? { storageKey } : {}),
       uploaderId: extraMeta.uploaderId || null,
       uploaderName: extraMeta.uploaderName || 'Administrator',
       uploaderEmail: extraMeta.uploaderEmail || null,
@@ -328,28 +398,49 @@ class StorageNodeService {
     return this.objects.get(objectName) || null;
   }
 
-  retrieveObject(objectName) {
+  async retrieveObject(objectName) {
     this.initialize();
     const meta = this.objects.get(objectName);
     if (!meta) {
       throw new Error(`Object not found: ${objectName}`);
     }
 
-    for (const nodeId of meta.replicas) {
+    for (const nodeId of meta.replicas || []) {
       const node = this.getNode(nodeId);
       if (node && node.status === 'healthy') {
         const filePath = this.getReplicaPath(nodeId, objectName);
         if (fs.existsSync(filePath)) {
           const buffer = fs.readFileSync(filePath);
+          if (objectStore.isEnabled() && meta.sha256 && crypto.createHash('sha256').update(buffer).digest('hex') !== meta.sha256) {
+            continue;
+          }
           return { buffer, metadata: meta, servedBy: node.id };
         }
       }
     }
 
+    if (objectStore.isEnabled() && meta.storageKey) {
+      const buffer = await objectStore.get(meta.storageKey);
+      return { buffer, metadata: meta, servedBy: 's3-object-storage' };
+    }
+
     throw new Error(`Object unavailable: All nodes holding replicas for "${objectName}" are offline`);
   }
 
-  deleteObject(objectName, actor = null) {
+  async retrieveDurableObject(objectName) {
+    this.initialize();
+    const meta = this.objects.get(objectName);
+    if (!meta) {
+      throw new Error(`Object not found: ${objectName}`);
+    }
+    if (!objectStore.isEnabled() || !meta.storageKey) {
+      return this.retrieveObject(objectName);
+    }
+    const buffer = await objectStore.get(meta.storageKey);
+    return { buffer, metadata: meta, servedBy: 's3-object-storage' };
+  }
+
+  async deleteObject(objectName, actor = null) {
     this.initialize();
     const meta = this.objects.get(objectName);
     if (!meta) {
@@ -358,12 +449,14 @@ class StorageNodeService {
       throw err;
     }
 
-    for (const nodeId of meta.replicas) {
+    if (objectStore.isEnabled() && meta.storageKey) {
+      await objectStore.delete(meta.storageKey);
+    }
+
+    for (const nodeId of meta.replicas || []) {
       const filePath = this.getReplicaPath(nodeId, objectName);
       if (fs.existsSync(filePath)) {
-        try {
-          fs.unlinkSync(filePath);
-        } catch {}
+        fs.unlinkSync(filePath);
       }
     }
 
@@ -413,7 +506,7 @@ class StorageNodeService {
     return items.sort((a, b) => Date.parse(b.lastModified) - Date.parse(a.lastModified));
   }
 
-  corruptReplica(objectName, targetNodeId = null, actor = null) {
+  async corruptReplica(objectName, targetNodeId = null, actor = null) {
     this.initialize();
     const meta = this.objects.get(objectName);
     if (!meta) {
@@ -426,7 +519,11 @@ class StorageNodeService {
     const filePath = this.getReplicaPath(nodeId, objectName);
 
     if (!fs.existsSync(filePath)) {
-      throw new Error(`Replica does not exist on node ${nodeId}`);
+      if (!objectStore.isEnabled() || !meta.storageKey) {
+        throw new Error(`Replica does not exist on node ${nodeId}`);
+      }
+      const { buffer } = await this.retrieveDurableObject(objectName);
+      fs.writeFileSync(filePath, buffer);
     }
 
     const content = fs.readFileSync(filePath);
@@ -453,7 +550,7 @@ class StorageNodeService {
     };
   }
 
-  repairCluster(actor = null) {
+  async repairCluster(actor = null) {
     this.initialize();
     const healthyNodes = this.getHealthyNodes();
     const requiredReplicas = this.getEffectiveReplicationFactor();
@@ -477,6 +574,12 @@ class StorageNodeService {
             }
           }
         }
+      }
+
+      if (!validBuffer && objectStore.isEnabled() && meta.storageKey) {
+        const durableBuffer = await objectStore.get(meta.storageKey);
+        const durableHash = crypto.createHash('sha256').update(durableBuffer).digest('hex');
+        if (!meta.sha256 || durableHash === meta.sha256) validBuffer = durableBuffer;
       }
 
       if (!validBuffer) continue;

@@ -53,7 +53,7 @@ class WebSocketService {
       const clientRecord = {
         ws,
         userId: auth.user.id,
-        role: auth.user.role
+        token
       };
 
       ws.isAlive = true;
@@ -89,7 +89,8 @@ class WebSocketService {
 
   hasAdminClients() {
     for (const c of this.clients) {
-      if (c.role === 'admin' && c.ws.readyState === 1) return true;
+      const auth = authService.authenticateToken(c.token);
+      if (auth && authService.isAdministrator(auth.user) && authService.hasPermission(auth.user, 'view_dashboard') && c.ws.readyState === 1) return true;
     }
     return false;
   }
@@ -98,7 +99,15 @@ class WebSocketService {
     if (!this.wss || !this.clients.size) return;
     const payload = JSON.stringify({ type, data });
     for (const client of this.clients) {
-      if (client.role === role && client.ws.readyState === 1) {
+      const auth = authService.authenticateToken(client.token);
+      if (!auth) {
+        this.clients.delete(client);
+        client.ws.close(4001, 'Session expired');
+        continue;
+      }
+      const roleMatches = auth.user.role === role || (role === 'admin' && auth.user.role === 'super_admin');
+      const authorized = role !== 'admin' || authService.hasPermission(auth.user, 'view_dashboard');
+      if (roleMatches && authorized && client.ws.readyState === 1) {
         try {
           client.ws.send(payload);
         } catch {

@@ -11,6 +11,7 @@ const nodesRoutes = require('./routes/nodes.routes');
 const integrityRoutes = require('./routes/integrity.routes');
 const errorHandler = require('./middleware/errorHandler');
 const config = require('./config');
+const databaseService = require('./services/database.service');
 
 const app = express();
 const allowedOrigins = new Set(config.server.corsOrigins);
@@ -47,6 +48,30 @@ app.use((req, res, next) => {
 // Standard body parsers
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+
+app.use((req, res, next) => {
+  const endResponse = res.end.bind(res);
+  let responseEnding = false;
+  res.end = (...args) => {
+    if (responseEnding) return res;
+    responseEnding = true;
+    databaseService.flush()
+      .then(() => endResponse(...args))
+      .catch(err => {
+        console.error('[Database] Failed to persist request changes:', err.message);
+        if (res.headersSent) {
+          endResponse();
+          return;
+        }
+        res.statusCode = 500;
+        res.removeHeader('Content-Length');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        endResponse(JSON.stringify({ error: 'Unable to persist application data.' }));
+      });
+    return res;
+  };
+  next();
+});
 
 // API routes
 app.use('/api', healthRoutes);

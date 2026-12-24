@@ -84,6 +84,23 @@ router.post('/admin/login', (req, res, next) => {
   }
 });
 
+router.post('/admin/invitations/accept', (req, res, next) => {
+  try {
+    const user = authService.acceptAdminInvitation({
+      token: req.body?.token,
+      fullName: req.body?.fullName,
+      password: req.body?.password
+    });
+    res.status(201).json({
+      success: true,
+      message: 'Administrator account activated. You can now sign in through the Admin Portal.',
+      user
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/logout', (req, res) => {
   const token = extractToken(req);
   const auth = token ? authService.authenticateToken(token) : null;
@@ -96,7 +113,7 @@ router.post('/logout', (req, res) => {
 });
 
 router.get('/me', requireAuth, (req, res) => {
-  const unreadNotifications = req.user.role === 'admin'
+  const unreadNotifications = authService.isAdministrator(req.user) && authService.hasPermission(req.user, 'view_dashboard')
     ? notificationService.getUnreadCountForAdmin()
     : notificationService.getUnreadCountForUser(req.user.id);
 

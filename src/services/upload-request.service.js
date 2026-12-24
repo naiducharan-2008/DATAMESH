@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const config = require('../config');
 const databaseService = require('./database.service');
+const objectStore = require('./s3-object-store.service');
 const storageNodeService = require('./storage-node.service');
 const { sanitizeFileName } = require('./storage-node.service');
 const notificationService = require('./notification.service');
@@ -37,6 +38,65 @@ class UploadRequestService {
     return resolved;
   }
 
+  getPrivateObjectKey(requestId) {
+    const safeId = String(requestId || '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (!safeId || safeId !== String(requestId)) {
+      throw new Error('Invalid private upload identifier.');
+    }
+    return `private-uploads/${safeId}`;
+  }
+
+  async initializeObjectStorage() {
+    objectStore.validateConfiguration();
+    if (!objectStore.isEnabled()) return;
+
+    for (const request of databaseService.getCollection('uploadRequests')) {
+      if (request.status === 'approved') continue;
+      const key = this.getPrivateObjectKey(request.id);
+      if (await objectStore.exists(key)) continue;
+
+      const privatePath = this.getPrivateFilePath(request.id);
+      if (!fs.existsSync(privatePath)) {
+        throw new Error(`Cannot migrate pending upload "${request.id}" to S3: its local file is missing.`);
+      }
+      const buffer = fs.readFileSync(privatePath);
+      if (request.sha256 && crypto.createHash('sha256').update(buffer).digest('hex') !== request.sha256) {
+        throw new Error(`Cannot migrate pending upload "${request.id}" to S3: its checksum does not match.`);
+      }
+      await objectStore.put(key, buffer, request.mimeType || 'application/octet-stream');
+    }
+  }
+
+  async storePrivateFile(requestId, buffer, mimeType) {
+    if (objectStore.isEnabled()) {
+      await objectStore.put(this.getPrivateObjectKey(requestId), buffer, mimeType);
+      return;
+    }
+    fs.writeFileSync(this.getPrivateFilePath(requestId), buffer);
+  }
+
+  async readPrivateFile(requestId) {
+    const privatePath = this.getPrivateFilePath(requestId);
+    if (objectStore.isEnabled()) {
+      const key = this.getPrivateObjectKey(requestId);
+      if (await objectStore.exists(key)) return objectStore.get(key);
+    }
+    if (!fs.existsSync(privatePath)) {
+      const err = new Error('Private uploaded file content is unavailable.');
+      err.status = 404;
+      throw err;
+    }
+    return fs.readFileSync(privatePath);
+  }
+
+  async deletePrivateFile(requestId) {
+    if (objectStore.isEnabled()) {
+      await objectStore.delete(this.getPrivateObjectKey(requestId));
+    }
+    const privatePath = this.getPrivateFilePath(requestId);
+    if (fs.existsSync(privatePath)) fs.unlinkSync(privatePath);
+  }
+
   isPreviewable(mimeType, fileName = '') {
     const mt = String(mimeType || '').toLowerCase();
     if (PREVIEWABLE_PREFIXES.some(p => mt.startsWith(p))) return true;
@@ -62,8 +122,7 @@ class UploadRequestService {
     const now = new Date().toISOString();
 
     // Store privately — never in shared storage nodes until approved!
-    const privatePath = this.getPrivateFilePath(requestId);
-    fs.writeFileSync(privatePath, file.buffer);
+    await this.storePrivateFile(requestId, file.buffer, mimeType);
 
     const request = {
       id: requestId,
@@ -215,14 +274,7 @@ class UploadRequestService {
       throw err;
     }
 
-    const privatePath = this.getPrivateFilePath(request.id);
-    if (!fs.existsSync(privatePath)) {
-      const err = new Error('Private uploaded file not found on server.');
-      err.status = 404;
-      throw err;
-    }
-
-    const buffer = fs.readFileSync(privatePath);
+    const buffer = await this.readPrivateFile(request.id);
     const actualSha = crypto.createHash('sha256').update(buffer).digest('hex');
     if (request.sha256 && actualSha !== request.sha256) {
       const err = new Error('Integrity check failed: private file checksum does not match original upload.');
@@ -248,11 +300,6 @@ class UploadRequestService {
 
     integrityService.invalidateCache();
 
-    // Remove temporary private copy now that it is safely replicated across storage nodes
-    try {
-      fs.unlinkSync(privatePath);
-    } catch {}
-
     request.status = 'approved';
     request.fileName = meta.name;
     request.publishedObjectName = meta.name;
@@ -262,6 +309,12 @@ class UploadRequestService {
     request.reviewedByName = admin.fullName;
     request.declineReason = null;
     databaseService.save();
+    await databaseService.flush();
+    try {
+      await this.deletePrivateFile(request.id);
+    } catch (err) {
+      console.error(`[Uploads] Approved request ${request.id} retained its private S3/local copy:`, err.message);
+    }
 
     activityService.recordActivity({
       type: 'upload approved',
@@ -326,7 +379,7 @@ class UploadRequestService {
     return request;
   }
 
-  readRequestFile(requestId) {
+  async readRequestFile(requestId) {
     const request = this.getRequestById(requestId);
     if (!request) {
       const err = new Error('Upload request not found.');
@@ -335,18 +388,11 @@ class UploadRequestService {
     }
 
     if (request.status === 'approved' && request.publishedObjectName) {
-      const { buffer, metadata } = storageNodeService.retrieveObject(request.publishedObjectName);
+      const { buffer, metadata } = await storageNodeService.retrieveObject(request.publishedObjectName);
       return { request, buffer, mimeType: metadata.mimeType || request.mimeType || 'application/octet-stream' };
     }
 
-    const privatePath = this.getPrivateFilePath(request.id);
-    if (!fs.existsSync(privatePath)) {
-      const err = new Error('File content is no longer available on disk.');
-      err.status = 404;
-      throw err;
-    }
-
-    const buffer = fs.readFileSync(privatePath);
+    const buffer = await this.readPrivateFile(request.id);
     return { request, buffer, mimeType: request.mimeType || 'application/octet-stream' };
   }
 

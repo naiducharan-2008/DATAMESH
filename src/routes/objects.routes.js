@@ -4,9 +4,10 @@ const multer = require('multer');
 const storageNodeService = require('../services/storage-node.service');
 const uploadRequestService = require('../services/upload-request.service');
 const integrityService = require('../services/integrity.service');
+const authService = require('../services/auth.service');
 const websocketService = require('../services/websocket.service');
 const dashboardService = require('../services/dashboard.service');
-const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { requireAuth, requirePermission } = require('../middleware/auth');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -28,7 +29,10 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res, next
     }
 
     // Administrator uploads go directly to cluster as approved
-    if (req.user.role === 'admin') {
+    if (authService.isAdministrator(req.user)) {
+      if (!authService.hasPermission(req.user, 'manage_uploads')) {
+        return res.status(403).json({ error: 'Forbidden: manage uploads permission required.' });
+      }
       const { request, object } = await uploadRequestService.createAdminDirectUpload({
         file: req.file,
         admin: req.user
@@ -69,7 +73,8 @@ router.post('/upload', requireAuth, upload.single('file'), async (req, res, next
 });
 
 router.get('/', requireAuth, (req, res) => {
-  const isAdmin = req.user.role === 'admin';
+  const isAdmin = authService.isAdministrator(req.user) &&
+    (authService.hasPermission(req.user, 'manage_uploads') || authService.hasPermission(req.user, 'manage_storage'));
   const objects = storageNodeService.listObjects({ approvedOnly: !isAdmin });
   if (!isAdmin) {
     return res.json(objects.map(f => ({
@@ -88,7 +93,7 @@ router.get('/', requireAuth, (req, res) => {
   return res.json(objects);
 });
 
-router.get('/:name/download', requireAuth, (req, res) => {
+router.get('/:name/download', requireAuth, async (req, res) => {
   try {
     const objectName = req.params.name;
     const meta = storageNodeService.getObjectMeta(objectName);
@@ -97,11 +102,13 @@ router.get('/:name/download', requireAuth, (req, res) => {
     }
 
     const approvalStatus = meta.approvalStatus || 'approved';
-    if (req.user.role !== 'admin' && approvalStatus !== 'approved') {
+    const canReadPrivate = authService.isAdministrator(req.user) &&
+      (authService.hasPermission(req.user, 'manage_uploads') || authService.hasPermission(req.user, 'manage_storage'));
+    if (!canReadPrivate && approvalStatus !== 'approved') {
       return res.status(403).json({ error: 'Forbidden: this file is not approved for download.' });
     }
 
-    const { buffer, metadata, servedBy } = storageNodeService.retrieveObject(objectName);
+    const { buffer, metadata, servedBy } = await storageNodeService.retrieveObject(objectName);
 
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Type', metadata.mimeType || 'application/octet-stream');
@@ -111,14 +118,17 @@ router.get('/:name/download', requireAuth, (req, res) => {
 
     return res.send(buffer);
   } catch (err) {
-    return res.status(err.message.includes('unavailable') ? 503 : 404).json({ error: err.message });
+    const status = err.status || (err.$metadata?.httpStatusCode >= 500 || err.message.includes('unavailable') ? 503 : 404);
+    return res.status(status).json({
+      error: status === 503 ? 'File storage is temporarily unavailable.' : err.message
+    });
   }
 });
 
-router.delete('/:name', requireAdmin, async (req, res, next) => {
+router.delete('/:name', requirePermission('manage_storage'), async (req, res, next) => {
   try {
     const objectName = req.params.name;
-    const result = storageNodeService.deleteObject(objectName, req.user);
+    const result = await storageNodeService.deleteObject(objectName, req.user);
     uploadRequestService.removePublishedLink(objectName);
     integrityService.invalidateCache();
 
@@ -130,11 +140,11 @@ router.delete('/:name', requireAdmin, async (req, res, next) => {
   }
 });
 
-router.post('/:name/corrupt', requireAdmin, async (req, res, next) => {
+router.post('/:name/corrupt', requirePermission('manage_storage'), async (req, res, next) => {
   try {
     const objectName = req.params.name;
     const nodeId = req.body?.nodeId;
-    const result = storageNodeService.corruptReplica(objectName, nodeId, req.user);
+    const result = await storageNodeService.corruptReplica(objectName, nodeId, req.user);
     integrityService.invalidateCache();
 
     notifyDashboard();

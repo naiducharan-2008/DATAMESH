@@ -160,6 +160,31 @@
             <button type="button" class="link-btn" data-auth-tab="login">Return to User Login</button>
           </div>
         </form>
+
+        <form id="admin-invite-form" class="auth-form" hidden autocomplete="off" novalidate>
+          <div class="auth-form-header">
+            <span class="state-tag state-admin">ADMINISTRATOR INVITATION</span>
+            <h2>Activate Administrator Account</h2>
+            <p>Set your name and password to accept this one-time administrator invitation.</p>
+          </div>
+          <label class="field">
+            <span>Full name</span>
+            <input type="text" id="admin-invite-name" required autocomplete="name" maxlength="100">
+          </label>
+          <label class="field">
+            <span>Create password (12 characters minimum)</span>
+            <input type="password" id="admin-invite-password" required autocomplete="new-password" minlength="12">
+          </label>
+          <label class="field">
+            <span>Confirm password</span>
+            <input type="password" id="admin-invite-confirm" required autocomplete="new-password" minlength="12">
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="admin-invite-submit">Activate Administrator Account</button>
+          <div class="auth-switch-row">
+            <span>Already activated?</span>
+            <button type="button" class="link-btn" data-auth-tab="admin">Admin Login</button>
+          </div>
+        </form>
       </section>
     </div>
   </div>

@@ -46,6 +46,7 @@ const config = {
   },
   storage: {
     dataDir: path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data')),
+    databaseUrl: process.env.DATABASE_URL || '',
     get databaseFile() {
       return path.join(this.dataDir, 'database.json');
     },
@@ -57,6 +58,23 @@ const config = {
     },
     get privateUploadsDir() {
       return path.join(this.dataDir, 'private', 'uploads');
+    }
+  },
+  objectStorage: {
+    endpoint: process.env.S3_ENDPOINT || '',
+    region: process.env.S3_REGION || 'us-east-1',
+    bucket: process.env.S3_BUCKET || '',
+    accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
+    forcePathStyle: process.env.S3_FORCE_PATH_STYLE === undefined
+      ? Boolean(process.env.S3_ENDPOINT)
+      : process.env.S3_FORCE_PATH_STYLE === 'true',
+    prefix: (process.env.S3_PREFIX || 'data-mesh').replace(/^\/+|\/+$/g, ''),
+    get configured() {
+      return Boolean(this.bucket || this.accessKeyId || this.secretAccessKey || this.endpoint);
+    },
+    get enabled() {
+      return Boolean(this.bucket && this.accessKeyId && this.secretAccessKey);
     }
   },
   minio: {

@@ -1,5 +1,9 @@
 const databaseService = require('./database.service');
 
+function isAdminRole(role) {
+  return role === 'admin' || role === 'super_admin';
+}
+
 class NotificationService {
   constructor(maxNotifications = 300) {
     this.maxNotifications = maxNotifications;
@@ -72,7 +76,7 @@ class NotificationService {
     }
 
     const canAccess =
-      (user.role === 'admin' && notification.recipientRole === 'admin') ||
+      (isAdminRole(user.role) && notification.recipientRole === 'admin') ||
       notification.recipientUserId === user.id;
 
     if (!canAccess) {
@@ -96,7 +100,7 @@ class NotificationService {
     for (const n of list) {
       if (n.isRead) continue;
       const matches =
-        (user.role === 'admin' && n.recipientRole === 'admin') ||
+        (isAdminRole(user.role) && n.recipientRole === 'admin') ||
         n.recipientUserId === user.id;
       if (matches) {
         n.isRead = true;
