@@ -8,7 +8,9 @@ DATA MESH is a full-stack distributed object storage and admin-controlled file a
 - **Role-Based Access Control (Backend-Enforced)**:
   - **Regular User**: Sign up, log in, upload files privately, track Pending/Approved/Declined uploads, view decline reasons, browse and download administrator-approved Shared Files, view personal notifications and profile. Cannot delete, corrupt, overwrite, manage nodes, view other users, or access admin endpoints.
   - **Primary Super Admin**: Bootstrapped once from private backend environment variables (`ADMIN_USERNAME` and `ADMIN_PASSWORD`). Its username and scrypt password hash are not overwritten on later starts. Full control, including administrator management and permission assignment.
+  - **Portal Admin**: The separate `Admin@123` account is bootstrapped from the private `ADMIN_PORTAL_PASSWORD` backend variable. Its scrypt hash is stored in the persistent database; it never becomes or overwrites the Founder Admin.
   - **Administrator**: Created directly with an assigned username, email, password, and limited permissions, or through a one-time invitation. Administrators with `manage_administrators` can manage only their descendant accounts.
+  - **Admin self-registration**: New Admin requests start with no permissions and `pending` status. Only the Founder Admin can approve a pending Admin in Administrator Management.
   - **Administrator Hierarchy**: The Founder Admin can view and manage every administrator. Lower-level administrators can create, edit, suspend, or remove accounts beneath them; removing an administrator revokes sessions immediately and reassigns direct reports to the removed administrator's manager.
   - **One-time Administrator Invitations**: Invitations expire after 24 hours, store only a token hash, and can be accepted once. Since no email provider is configured, administrators create a link to send manually.
 - **Administrator Permissions**: `view_dashboard`, `manage_users`, `manage_uploads`, `manage_storage`, `view_activity`, `manage_settings`, and `manage_administrators` are enforced by backend route middleware. Administrators cannot grant permissions they do not hold or promote accounts to Founder/Super Admin.
@@ -40,6 +42,7 @@ Copy `.env.example` to `.env` (never commit `.env` to Git):
 | `CORS_ORIGINS` | *(empty)* | Comma-separated allowed browser origins (e.g. `https://naiducharan-2008.github.io`) |
 | `ADMIN_USERNAME` | *(required for first bootstrap)* | Private primary Super Admin username; used only when no primary account exists |
 | `ADMIN_PASSWORD` | *(required for first bootstrap)* | Private primary Super Admin password; hashed with `scrypt` only when first created |
+| `ADMIN_PORTAL_PASSWORD` | *(required for first Portal Admin bootstrap)* | Private password for the separate `Admin@123` account; hashed with `scrypt` and never used to change the Founder Admin |
 | `SESSION_TTL_HOURS` | `24` | Session lifetime in hours |
 | `DATABASE_URL` | *(optional locally; required for durable Render account/history state)* | Private PostgreSQL connection string |
 | `S3_BUCKET` | *(required to enable S3 storage)* | Private bucket name |
@@ -51,7 +54,7 @@ Copy `.env.example` to `.env` (never commit `.env` to Git):
 | `S3_PREFIX` | `data-mesh` | Key prefix used for DATA MESH objects |
 
 > **GitHub Pages & Render Deployment Note**: GitHub Pages hosts only static frontend files (`index.html`, `style.css`, `app.js`). Real multi-user authentication, permanent user records, private upload storage, and approval workflows **require the Node.js backend**. On Render:
-> 1. Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` as private Environment Variables in Render (`sync: false` in `render.yaml`) before the first backend start. Later environment changes do not reset an existing primary account; change its credentials only through the authenticated Super Admin credential form.
+> 1. Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` as private Environment Variables in Render (`sync: false` in `render.yaml`) before the first backend start. Also set `ADMIN_PORTAL_PASSWORD` for the separate `Admin@123` account. Later environment changes do not reset either existing account or replace stored password hashes. For local development, set `ADMIN_PORTAL_PASSWORD` only in the ignored `.env` file.
 > 2. The Render Blueprint creates a private PostgreSQL database and injects its connection string into `DATABASE_URL`. The free database expires 30 days after creation; upgrade it or export its data before expiration. After the 14-day recovery period, Render deletes the database and its data.
 > 3. A newly created database starts empty. `data/` is excluded from Git, so the existing local `data/database.json` is not included in a normal deployment and will not be imported automatically. Migrate local state separately if it is needed in Render.
 > 4. Create a private bucket with the S3-compatible provider and set `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, and (if required) `S3_ENDPOINT` as backend environment variables. Never add keys to frontend files or GitHub.
@@ -70,7 +73,7 @@ npm start
 Open [http://localhost:3000](http://localhost:3000).
 
 - **User Access**: Use the **Create Account** or **Login** tab.
-- **Administrator Access**: Switch to the **Admin Portal** tab and sign in with the credentials configured in your private `.env`.
+- **Administrator Access**: Switch to the **Admin Portal** tab and sign in as `Admin@123`; the password is configured privately using `ADMIN_PORTAL_PASSWORD`. Use **Create Admin Account** to request a separate account; the Founder Admin approves it in Administrator Management.
 
 ## Run with Docker Compose
 
@@ -78,12 +81,12 @@ Open [http://localhost:3000](http://localhost:3000).
 docker compose up -d --build
 ```
 
-Pass `ADMIN_USERNAME` and `ADMIN_PASSWORD` via environment/secrets so the container initializes the administrator account. Without S3 settings, local file data persists in the `data-mesh-data` volume; S3 settings can optionally be used for durable object storage during development.
+Pass `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `ADMIN_PORTAL_PASSWORD` via environment/secrets so the container initializes the Founder Admin and separate Portal Admin accounts. Without S3 settings, local file data persists in the `data-mesh-data` volume; S3 settings can optionally be used for durable object storage during development.
 
 ## HTTP API Summary
 
 | Scope | Endpoints |
 |---|---|
-| Public | `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/admin/login`, `POST /api/auth/admin/invitations/accept`, `POST /api/auth/logout` |
+| Public | `GET /api/health`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/admin/register`, `POST /api/auth/admin/login`, `POST /api/auth/admin/invitations/accept`, `POST /api/auth/logout` |
 | Authenticated (`requireAuth`) | `GET /api/auth/me`, `GET /api/user/dashboard`, `GET /api/user/uploads`, `GET /api/user/uploads/:id`, `GET /api/user/shared-files`, `GET /api/user/notifications`, `GET /api/user/profile`, `GET /api/notifications`, `POST /api/notifications/:id/read`, `POST /api/notifications/read-all`, `POST /api/objects/upload`, `GET /api/objects`, `GET /api/objects/:name/download` |
 | Permission-protected admin | Dashboard, user, upload, storage, activity, settings, and descendant administrator APIs require their matching permission. `GET /api/admin/administrators`, `POST /api/admin/administrators`, `POST /api/admin/administrators/invitations`, `DELETE /api/admin/administrators/:id`, `DELETE /api/admin/administrators/invitations/:id`, and `PATCH /api/admin/administrators/:id` require `manage_administrators`. Only the Founder Admin can use `PATCH /api/admin/administrators/credentials`. |

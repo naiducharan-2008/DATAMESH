@@ -99,7 +99,14 @@ class AuthService {
     }
 
     const normalizedUsername = adminUsername.trim();
-    const legacyAdmin = users.find(user => user.role === 'admin' && user.username === normalizedUsername);
+    if (normalizedUsername.toLowerCase() === config.auth.portalAdminUsername.toLowerCase()) {
+      console.error('[Auth] Founder and Portal Admin usernames must be distinct. Founder bootstrap was skipped.');
+      return null;
+    }
+
+    const legacyAdmin = users.find(user =>
+      user.role === 'admin' && user.isPortalAdmin !== true && user.username === normalizedUsername
+    );
     if (legacyAdmin) {
       legacyAdmin.role = 'super_admin';
       legacyAdmin.isPrimarySuperAdmin = true;
@@ -129,6 +136,51 @@ class AuthService {
     users.push(primary);
     databaseService.save();
     return this.sanitizeUser(primary);
+  }
+
+  initializePortalAdmin() {
+    const users = databaseService.getCollection('users');
+    const portalAdmin = users.find(user => user.isPortalAdmin === true);
+    if (portalAdmin) return this.sanitizeUser(portalAdmin);
+
+    if (!config.auth.portalAdminPassword) {
+      console.warn('[Auth] ADMIN_PORTAL_PASSWORD is not configured. Portal Admin bootstrap is disabled.');
+      return null;
+    }
+
+    const username = config.auth.portalAdminUsername;
+    const normalizedUsername = username.toLowerCase();
+    const portalEmail = 'admin@local.invalid';
+    const collision = users.find(user =>
+      user.username?.toLowerCase() === normalizedUsername ||
+      user.email?.toLowerCase() === normalizedUsername ||
+      user.username?.toLowerCase() === portalEmail ||
+      user.email?.toLowerCase() === portalEmail
+    );
+    if (collision) {
+      console.error('[Auth] Portal Admin username is already assigned. Portal Admin bootstrap was skipped.');
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    const admin = {
+      id: databaseService.generateId('adm'),
+      fullName: 'DATA MESH Administrator',
+      email: portalEmail,
+      username,
+      passwordHash: this.hashPassword(config.auth.portalAdminPassword),
+      role: 'admin',
+      permissions: [...ADMIN_PERMISSIONS],
+      isPrimarySuperAdmin: false,
+      isPortalAdmin: true,
+      status: 'active',
+      createdAt: now,
+      lastLoginAt: null,
+      updatedAt: now
+    };
+    users.push(admin);
+    databaseService.save();
+    return this.sanitizeUser(admin);
   }
 
   isAdministrator(user) {
@@ -275,6 +327,87 @@ class AuthService {
       actorId: createdBy.id,
       actorName: createdBy.fullName,
       actorRole: createdBy.role
+    });
+    return this.sanitizeUser(user);
+  }
+
+  registerAdministrator({ fullName, username, email, password, ip = null, userAgent = null }) {
+    const cleanName = String(fullName || '').trim();
+    const cleanUsername = String(username || '').trim();
+    const normalizedUsername = cleanUsername.toLowerCase();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const rawPassword = String(password || '');
+
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      const err = new Error('Please provide your full name (2–100 characters).');
+      err.status = 400;
+      throw err;
+    }
+    if (cleanUsername.length < 3 || cleanUsername.length > 100) {
+      const err = new Error('Username must be 3–100 characters.');
+      err.status = 400;
+      throw err;
+    }
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      const err = new Error('Please provide a valid email address.');
+      err.status = 400;
+      throw err;
+    }
+    if (rawPassword.length < 12) {
+      const err = new Error('Administrator passwords must be at least 12 characters long.');
+      err.status = 400;
+      throw err;
+    }
+
+    const users = databaseService.getCollection('users');
+    const identifiers = [normalizedUsername, cleanEmail];
+    if (
+      users.some(user => identifiers.includes(user.username?.toLowerCase()) ||
+        identifiers.includes(user.email?.toLowerCase())) ||
+      databaseService.getCollection('adminInvitations').some(invite =>
+        identifiers.includes(invite.email?.toLowerCase()) &&
+        !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > Date.now()
+      )
+    ) {
+      const err = new Error('An account already uses this email address or username.');
+      err.status = 409;
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const user = {
+      id: databaseService.generateId('adm'),
+      fullName: cleanName,
+      email: cleanEmail,
+      username: cleanUsername,
+      passwordHash: this.hashPassword(rawPassword),
+      role: 'admin',
+      permissions: ['view_dashboard'],
+      isPrimarySuperAdmin: false,
+      status: 'pending',
+      createdAt: now,
+      lastLoginAt: null,
+      updatedAt: now
+    };
+    users.push(user);
+    databaseService.save();
+
+    this.recordLoginEvent({
+      userId: user.id,
+      role: user.role,
+      emailOrUsername: user.username,
+      fullName: user.fullName,
+      eventType: 'admin_registration_pending',
+      ip,
+      userAgent
+    });
+    activityService.recordActivity({
+      type: 'administrator registration pending',
+      status: 'warning',
+      message: `Administrator registration is awaiting Founder Admin approval: ${user.email}`,
+      actorId: user.id,
+      actorName: user.fullName,
+      actorRole: user.role
     });
     return this.sanitizeUser(user);
   }
@@ -493,9 +626,19 @@ class AuthService {
       err.status = 400;
       throw err;
     }
-    if (status !== undefined && !['active', 'suspended'].includes(status)) {
-      const err = new Error('Status must be active or suspended.');
+    if (status !== undefined && !['pending', 'active', 'suspended'].includes(status)) {
+      const err = new Error('Status must be pending, active, or suspended.');
       err.status = 400;
+      throw err;
+    }
+    if (user.status === 'pending' && status === 'active' && !this.isPrimarySuperAdmin(actor)) {
+      const err = new Error('Only the Founder Admin can approve a pending administrator account.');
+      err.status = 403;
+      throw err;
+    }
+    if (status === 'pending' && (!this.isPrimarySuperAdmin(actor) || user.status !== 'pending')) {
+      const err = new Error('Only the Founder Admin can retain a pending administrator account.');
+      err.status = 403;
       throw err;
     }
     if (permissions !== undefined && (!Array.isArray(permissions) || permissions.some(permission => !ADMIN_PERMISSIONS.includes(permission)))) {
@@ -928,7 +1071,7 @@ class AuthService {
 
     const users = databaseService.getCollection('users');
     const admin = users.find(user => {
-      if (!this.isAdministrator(user) || user.status !== 'active') return false;
+      if (!this.isAdministrator(user)) return false;
       const usernameMatches = this.safeEqualStrings(cleanUsername, user.username) ||
         (user.email && user.email.toLowerCase() === cleanUsername.toLowerCase());
       return usernameMatches && this.verifyPassword(rawPassword, user.passwordHash);
@@ -946,6 +1089,17 @@ class AuthService {
       });
       const err = new Error('Invalid administrator credentials.');
       err.status = 401;
+      throw err;
+    }
+
+    if (admin.status === 'pending') {
+      const err = new Error('Your administrator account is pending Founder Admin approval.');
+      err.status = 403;
+      throw err;
+    }
+    if (admin.status !== 'active') {
+      const err = new Error('This administrator account is suspended or inactive.');
+      err.status = 403;
       throw err;
     }
 

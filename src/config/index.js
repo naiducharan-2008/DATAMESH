@@ -41,6 +41,8 @@ const config = {
   auth: {
     adminUsername: (process.env.ADMIN_USERNAME || '').trim(),
     adminPassword: process.env.ADMIN_PASSWORD || '',
+    portalAdminUsername: 'Admin@123',
+    portalAdminPassword: process.env.ADMIN_PORTAL_PASSWORD || '',
     sessionTtlMs: Math.max(1, Number(process.env.SESSION_TTL_HOURS || 24)) * 60 * 60 * 1000,
     cookieName: 'datamesh_session'
   },

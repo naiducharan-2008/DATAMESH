@@ -2,7 +2,6 @@ console.log('DATA MESH frontend loaded');
 
 const configuredApiBase = document.querySelector('meta[name="api-base-url"]')?.content.trim();
 const API_BASE = location.hostname.endsWith('github.io') ? (configuredApiBase || '/api') : '/api';
-const TOKEN_KEY = 'datamesh_auth_token';
 const ADMIN_VIEW_PERMISSIONS = {
   overview: 'view_dashboard',
   'user-management': 'manage_users',
@@ -39,7 +38,6 @@ function hasAdminPermission(permission, user = state.user) {
 }
 
 const state = {
-  token: localStorage.getItem(TOKEN_KEY) || null,
   user: null,
   adminInviteToken: null,
   activeView: 'overview',
@@ -148,22 +146,10 @@ function showToast(message, type = 'success') {
 // =========================================================================
 // API & SESSION HELPERS
 // =========================================================================
-function setToken(token) {
-  state.token = token || null;
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
-  }
-}
-
 async function apiRequest(endpoint, options = {}) {
   const headers = new Headers(options.headers || {});
   if (!(options.body instanceof FormData) && !headers.has('Content-Type') && options.body !== undefined) {
     headers.set('Content-Type', 'application/json');
-  }
-  if (state.token) {
-    headers.set('Authorization', `Bearer ${state.token}`);
   }
 
   const response = await fetch(`${API_BASE}${endpoint}`, {
@@ -186,11 +172,8 @@ async function apiRequest(endpoint, options = {}) {
 }
 
 async function fetchAuthenticatedBlob(endpoint) {
-  const headers = new Headers();
-  if (state.token) headers.set('Authorization', `Bearer ${state.token}`);
   const response = await fetch(`${API_BASE}${endpoint}`, {
     method: 'GET',
-    headers,
     credentials: 'include'
   });
   if (!response.ok) {
@@ -226,9 +209,6 @@ function uploadFileWithProgress(file, onProgress) {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE}/objects/upload`, true);
     xhr.withCredentials = true;
-    if (state.token) {
-      xhr.setRequestHeader('Authorization', `Bearer ${state.token}`);
-    }
 
     xhr.upload.addEventListener('progress', e => {
       if (e.lengthComputable && typeof onProgress === 'function') {
@@ -565,6 +545,7 @@ const authAlert = document.getElementById('auth-alert');
 const loginForm = document.getElementById('login-form');
 const registerForm = document.getElementById('register-form');
 const adminLoginForm = document.getElementById('admin-login-form');
+const adminRegisterForm = document.getElementById('admin-register-form');
 const adminInviteForm = document.getElementById('admin-invite-form');
 
 function setAuthAlert(message = '', type = 'error') {
@@ -589,6 +570,7 @@ function switchAuthTab(tabName, alertMessage = '', alertType = 'error') {
   loginForm.hidden = tabName !== 'login';
   registerForm.hidden = tabName !== 'register';
   adminLoginForm.hidden = tabName !== 'admin';
+  adminRegisterForm.hidden = tabName !== 'admin-register';
   adminInviteForm.hidden = tabName !== 'invite';
   setAuthAlert(alertMessage, alertType);
 }
@@ -601,7 +583,6 @@ function showAuthScreen(tab = 'login', message = '', type = 'error') {
 }
 
 function clearSession() {
-  setToken(null);
   state.user = null;
   state.userDashboard = null;
   state.adminDashboard = null;
@@ -655,7 +636,6 @@ loginForm?.addEventListener('submit', async e => {
       method: 'POST',
       body: JSON.stringify({ email, password })
     });
-    setToken(res.token);
     state.user = res.user;
     state.activeView = 'overview';
     loginForm.reset();
@@ -691,18 +671,52 @@ registerForm?.addEventListener('submit', async e => {
   btn.disabled = true;
   btn.textContent = 'Creating account...';
   try {
-    await apiRequest('/auth/register', {
+    const res = await apiRequest('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ fullName, email, password, confirmPassword })
     });
+    state.user = res.user;
+    state.activeView = 'overview';
     registerForm.reset();
-    document.getElementById('login-email').value = email;
-    switchAuthTab('login', 'Account created successfully! Please log in with your email and password.', 'success');
+    showToast(`Welcome to DATA MESH, ${res.user.fullName}!`, 'success');
+    await enterDashboard();
   } catch (err) {
     setAuthAlert(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Create Account';
+  }
+});
+
+adminRegisterForm?.addEventListener('submit', async e => {
+  e.preventDefault();
+  setAuthAlert('');
+  const fullName = document.getElementById('admin-register-name').value.trim();
+  const username = document.getElementById('admin-register-username').value.trim();
+  const email = document.getElementById('admin-register-email').value.trim();
+  const password = document.getElementById('admin-register-password').value;
+  if (!fullName || !username || !email || !password) {
+    return setAuthAlert('All fields are required to request an administrator account.', 'error');
+  }
+  if (password.length < 12) {
+    return setAuthAlert('Administrator passwords must be at least 12 characters long.', 'error');
+  }
+
+  const btn = document.getElementById('admin-register-submit');
+  btn.disabled = true;
+  btn.textContent = 'Submitting request...';
+  try {
+    const result = await apiRequest('/auth/admin/register', {
+      method: 'POST',
+      body: JSON.stringify({ fullName, username, email, password })
+    });
+    adminRegisterForm.reset();
+    switchAuthTab('admin', result.message || 'Administrator request submitted and pending approval.', 'success');
+  } catch (err) {
+    setAuthAlert(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Submit Admin Request';
   }
 });
 
@@ -723,7 +737,6 @@ adminLoginForm?.addEventListener('submit', async e => {
       method: 'POST',
       body: JSON.stringify({ username, password })
     });
-    setToken(res.token);
     state.user = res.user;
     state.activeView = 'overview';
     adminLoginForm.reset();
@@ -770,7 +783,10 @@ adminInviteForm?.addEventListener('submit', async e => {
 async function handleLogout() {
   try {
     await apiRequest('/auth/logout', { method: 'POST' });
-  } catch {}
+  } catch (err) {
+    showToast(`Could not log out: ${err.message}`, 'error');
+    return;
+  }
   clearSession();
   closeModal();
   closeMobileSidebar();
@@ -1039,12 +1055,11 @@ function connectWebSocket() {
     try { state.socket.close(); } catch {}
     state.socket = null;
   }
-  if (typeof WebSocket === 'undefined' || !state.token) return;
+  if (typeof WebSocket === 'undefined' || !state.user) return;
 
   try {
     const wsUrl = new URL('/ws', new URL(API_BASE, location.href));
     wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-    wsUrl.searchParams.set('token', state.token);
     const socket = new WebSocket(wsUrl.href);
     state.socket = socket;
 
@@ -1824,7 +1839,7 @@ function renderAdministratorManagement(main) {
         <article class="panel dash-card" style="margin-top:12px;">
           <div class="dash-card-header">
             <div><h3>${escapeHtml(admin.fullName)}</h3><p>${escapeHtml(admin.email || admin.username)}</p></div>
-            <span class="approval-badge ${admin.status === 'active' ? 'active' : 'suspended'}">${admin.isPrimarySuperAdmin ? 'FOUNDER ADMIN' : escapeHtml(admin.status.toUpperCase())}</span>
+            <span class="approval-badge ${admin.status === 'active' ? 'active' : admin.status === 'pending' ? 'pending' : 'suspended'}">${admin.isPrimarySuperAdmin ? 'FOUNDER ADMIN' : escapeHtml(admin.status === 'pending' ? 'PENDING APPROVAL' : admin.status.toUpperCase())}</span>
           </div>
           <div class="detail-kv-grid">
             <div class="detail-kv"><span>Role</span><strong>${escapeHtml(admin.role.replace('_', ' ').toUpperCase())}</strong></div>
@@ -1846,7 +1861,8 @@ function renderAdministratorManagement(main) {
               <div class="view-toolbar" style="margin-top:12px;">
                 <label class="field"><span>Status</span>
                   <select class="select-control" data-admin-status="${escapeHtml(admin.id)}" ${admin.status === 'removed' ? 'disabled' : ''}>
-                    <option value="active" ${admin.status === 'active' ? 'selected' : ''}>Active</option>
+                    ${admin.status === 'pending' ? '<option value="pending">Pending approval</option>' : ''}
+                    <option value="active" ${admin.status === 'active' || admin.status === 'pending' ? 'selected' : ''}>Active</option>
                     <option value="suspended" ${admin.status === 'suspended' ? 'selected' : ''}>Suspended</option>
                   </select>
                 </label>
@@ -1862,7 +1878,7 @@ function renderAdministratorManagement(main) {
                 `).join('')}
               </div>
               <div class="dash-card-header">
-                ${admin.status === 'removed' ? '<span>This account has been removed.</span>' : `<button type="button" class="button button-primary btn-sm" data-save-admin="${escapeHtml(admin.id)}">Save Changes</button>`}
+                ${admin.status === 'removed' ? '<span>This account has been removed.</span>' : `<button type="button" class="button button-primary btn-sm" data-save-admin="${escapeHtml(admin.id)}">${admin.status === 'pending' ? 'Approve Administrator' : 'Save Changes'}</button>`}
                 ${admin.status === 'removed' ? '' : `<button type="button" class="button button-danger btn-sm" data-remove-admin="${escapeHtml(admin.id)}">Remove Administrator</button>`}
               </div>
             </details>
@@ -3027,25 +3043,14 @@ async function bootstrap() {
     return;
   }
   try {
-    if (state.token) {
-      const me = await apiRequest('/auth/me');
+    const resp = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+    if (resp.ok) {
+      const me = await resp.json();
       if (me?.user) {
         state.user = me.user;
         state.unreadCount = me.unreadNotifications || 0;
         await enterDashboard();
         return;
-      }
-    } else {
-      // Try HttpOnly session cookie (same-origin)
-      const resp = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
-      if (resp.ok) {
-        const me = await resp.json();
-        if (me?.user) {
-          state.user = me.user;
-          state.unreadCount = me.unreadNotifications || 0;
-          await enterDashboard();
-          return;
-        }
       }
     }
   } catch {

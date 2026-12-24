@@ -24,12 +24,41 @@ router.post('/register', (req, res, next) => {
       ip: req.ip || req.socket?.remoteAddress,
       userAgent: req.get('User-Agent')
     });
+    const session = authService.loginUser({
+      email: user.email,
+      password: req.body?.password,
+      ip: req.ip || req.socket?.remoteAddress,
+      userAgent: req.get('User-Agent')
+    });
 
     notifyAdmins();
+    setSessionCookie(res, session.token, session.expiresAt);
 
     res.status(201).json({
       success: true,
-      message: 'Account created successfully! You can now log in.',
+      message: 'Account created successfully.',
+      token: session.token,
+      expiresAt: session.expiresAt,
+      user: session.user
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/admin/register', (req, res, next) => {
+  try {
+    const user = authService.registerAdministrator({
+      fullName: req.body?.fullName,
+      username: req.body?.username,
+      email: req.body?.email,
+      password: req.body?.password,
+      ip: req.ip || req.socket?.remoteAddress,
+      userAgent: req.get('User-Agent')
+    });
+    res.status(201).json({
+      success: true,
+      message: 'Administrator registration submitted. Access is pending Founder Admin approval.',
       user
     });
   } catch (err) {

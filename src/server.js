@@ -67,16 +67,18 @@ async function startServer(port = config.server.port, host = config.server.host)
   storageNodeService.initialize();
   await storageNodeService.initializeObjectStorage();
   await uploadRequestService.initializeObjectStorage();
+  const founderAdmin = authService.initializeAdmin();
+  const portalAdmin = authService.initializePortalAdmin();
   await databaseService.flush();
   return new Promise(resolve => {
     server.listen(port, host, () => {
       storageNodeService.initialize();
-      const admin = authService.initializeAdmin();
       console.log(`====================================================`);
       console.log(` DATA MESH Distributed Storage running on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
       console.log(` Active Storage Mode: ${config.objectStorage.enabled ? 'S3-compatible durable object storage + local mesh cache' : 'Built-in Distributed Virtual Mesh (4 Nodes)'}`);
       console.log(` Auth System: Persistent DB + scrypt + RBAC enabled`);
-      console.log(` Primary Super Admin: ${admin ? 'Configured' : 'NOT CONFIGURED (set ADMIN_USERNAME & ADMIN_PASSWORD)'}`);
+      console.log(` Primary Super Admin: ${founderAdmin ? 'Configured' : 'NOT CONFIGURED (set ADMIN_USERNAME & ADMIN_PASSWORD)'}`);
+      console.log(` Portal Admin: ${portalAdmin ? 'Configured' : 'NOT CONFIGURED (set ADMIN_PORTAL_PASSWORD)'}`);
       console.log(`====================================================`);
 
       startBackgroundPolling();

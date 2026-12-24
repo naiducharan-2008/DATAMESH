@@ -16,6 +16,7 @@ process.env.S3_SECRET_ACCESS_KEY = '';
 process.env.CORS_ORIGINS = 'https://naiducharan-2008.github.io';
 process.env.ADMIN_USERNAME = 'TEST_ADMIN_USER';
 process.env.ADMIN_PASSWORD = 'TestAdminPassword#999';
+process.env.ADMIN_PORTAL_PASSWORD = 'TestPortalPassword#999';
 
 const config = require('../src/config');
 const databaseService = require('../src/services/database.service');
@@ -106,6 +107,7 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
     await databaseService.initialize();
     storageNodeService.initialize();
     authService.initializeAdmin();
+    authService.initializePortalAdmin();
     await new Promise(resolve => {
       server = http.createServer(app).listen(pipePath, resolve);
     });
@@ -323,11 +325,14 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
       assert.strictEqual(idx.status, 200);
       assert.ok(idx.text.includes('DATA MESH'));
       assert.ok(!idx.text.includes(process.env.ADMIN_PASSWORD));
+      assert.ok(!idx.text.includes(process.env.ADMIN_PORTAL_PASSWORD));
 
       const js = await makeRequest({ path: '/app.js', method: 'GET' });
       assert.strictEqual(js.status, 200);
       assert.ok(js.text.includes('DATA MESH frontend loaded'));
       assert.ok(!js.text.includes(process.env.ADMIN_PASSWORD));
+      assert.ok(!js.text.includes(process.env.ADMIN_PORTAL_PASSWORD));
+      assert.ok(!js.text.includes('localStorage'));
 
       const css = await makeRequest({ path: '/style.css', method: 'GET' });
       assert.strictEqual(css.status, 200);
@@ -348,7 +353,17 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
       assert.strictEqual(res.json.user.role, 'user');
       assert.strictEqual(res.json.user.email, 'alice@example.com');
       assert.strictEqual(res.json.user.passwordHash, undefined);
+      assert.ok(res.json.token);
+      assert.ok(res.headers['set-cookie'].some(cookie => /HttpOnly/.test(cookie)));
       aliceId = res.json.user.id;
+      const sessionCookie = res.headers['set-cookie'][0].split(';')[0];
+      const restoredSession = await makeRequest({
+        path: '/api/auth/me',
+        method: 'GET',
+        headers: { Cookie: sessionCookie }
+      });
+      assert.strictEqual(restoredSession.status, 200);
+      assert.strictEqual(restoredSession.json.user.id, aliceId);
 
       // Verify password is stored hashed in database.json (never readable!)
       const rawDb = fs.readFileSync(path.join(tempDataDir, 'database.json'), 'utf8');
@@ -424,6 +439,118 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
       assert.strictEqual(primary.passwordHash, originalHash);
       assert.strictEqual(primary.username, originalUsername);
       assert.strictEqual(users.filter(user => user.isPrimarySuperAdmin).length, 1);
+    });
+
+    test('Portal Admin stays separate from Founder Admin and survives logout and database reload', async () => {
+      const users = databaseService.getCollection('users');
+      const portalAdmin = users.find(user => user.isPortalAdmin === true);
+      const founder = users.find(user => user.isPrimarySuperAdmin === true);
+      assert.ok(portalAdmin);
+      assert.ok(founder);
+      assert.notStrictEqual(portalAdmin.id, founder.id);
+      assert.strictEqual(portalAdmin.username, 'Admin@123');
+      assert.strictEqual(portalAdmin.role, 'admin');
+      assert.strictEqual(portalAdmin.isPrimarySuperAdmin, false);
+      assert.ok(portalAdmin.passwordHash.startsWith('scrypt$'));
+      const portalHash = portalAdmin.passwordHash;
+      const previousFounderUsername = config.auth.adminUsername;
+      config.auth.adminUsername = 'Admin@123';
+      authService.initializeAdmin();
+      config.auth.adminUsername = previousFounderUsername;
+      assert.strictEqual(portalAdmin.role, 'admin');
+      assert.strictEqual(portalAdmin.passwordHash, portalHash);
+
+      const rawDb = fs.readFileSync(path.join(tempDataDir, 'database.json'), 'utf8');
+      assert.ok(!rawDb.includes(process.env.ADMIN_PORTAL_PASSWORD));
+
+      const login = await makeRequest({ path: '/api/auth/admin/login', method: 'POST' }, {
+        username: 'Admin@123',
+        password: process.env.ADMIN_PORTAL_PASSWORD
+      });
+      assert.strictEqual(login.status, 200);
+      assert.strictEqual(login.json.user.id, portalAdmin.id);
+      assert.strictEqual(login.json.user.isPrimarySuperAdmin, false);
+      const dashboard = await makeRequest({
+        path: '/api/dashboard',
+        method: 'GET',
+        headers: authHeaders(login.json.token)
+      });
+      assert.strictEqual(dashboard.status, 200);
+
+      const logout = await makeRequest({
+        path: '/api/auth/logout',
+        method: 'POST',
+        headers: authHeaders(login.json.token)
+      });
+      assert.strictEqual(logout.status, 200);
+      const revokedDashboard = await makeRequest({
+        path: '/api/dashboard',
+        method: 'GET',
+        headers: authHeaders(login.json.token)
+      });
+      assert.strictEqual(revokedDashboard.status, 401);
+
+      databaseService.resetCache();
+      authService.initializePortalAdmin();
+      assert.strictEqual(databaseService.getCollection('users').filter(user => user.isPortalAdmin).length, 1);
+      const restored = await makeRequest({ path: '/api/auth/admin/login', method: 'POST' }, {
+        username: 'Admin@123',
+        password: process.env.ADMIN_PORTAL_PASSWORD
+      });
+      assert.strictEqual(restored.status, 200);
+      assert.strictEqual(restored.json.user.id, portalAdmin.id);
+    });
+
+    test('Self-registered administrator requires Founder approval and duplicate identities are rejected', async () => {
+      const registered = await makeRequest({ path: '/api/auth/admin/register', method: 'POST' }, {
+        fullName: 'Pending Administrator',
+        username: 'pending-admin',
+        email: 'pending-admin@example.com',
+        password: 'PendingAdminPassword#999'
+      });
+      assert.strictEqual(registered.status, 201);
+      assert.strictEqual(registered.json.user.status, 'pending');
+      assert.strictEqual(registered.json.user.role, 'admin');
+      assert.strictEqual(registered.json.user.passwordHash, undefined);
+      assert.deepStrictEqual(registered.json.user.permissions, ['view_dashboard']);
+
+      const rawDb = fs.readFileSync(path.join(tempDataDir, 'database.json'), 'utf8');
+      assert.ok(!rawDb.includes('PendingAdminPassword#999'));
+
+      const duplicate = await makeRequest({ path: '/api/auth/admin/register', method: 'POST' }, {
+        fullName: 'Duplicate Administrator',
+        username: 'PENDING-ADMIN',
+        email: 'another-pending@example.com',
+        password: 'PendingAdminPassword#999'
+      });
+      assert.strictEqual(duplicate.status, 409);
+
+      const denied = await makeRequest({ path: '/api/auth/admin/login', method: 'POST' }, {
+        username: 'pending-admin',
+        password: 'PendingAdminPassword#999'
+      });
+      assert.strictEqual(denied.status, 403);
+      assert.match(denied.json.error, /pending Founder Admin approval/);
+
+      const approved = await makeRequest({
+        path: `/api/admin/administrators/${registered.json.user.id}`,
+        method: 'PATCH',
+        headers: authHeaders(adminToken)
+      }, { status: 'active' });
+      assert.strictEqual(approved.status, 200);
+      assert.strictEqual(approved.json.user.status, 'active');
+
+      const login = await makeRequest({ path: '/api/auth/admin/login', method: 'POST' }, {
+        username: 'pending-admin',
+        password: 'PendingAdminPassword#999'
+      });
+      assert.strictEqual(login.status, 200);
+      const dashboard = await makeRequest({
+        path: '/api/dashboard',
+        method: 'GET',
+        headers: authHeaders(login.json.token)
+      });
+      assert.strictEqual(dashboard.status, 200);
     });
 
     test('Primary Super Admin can invite an administrator with limited permissions', async () => {
