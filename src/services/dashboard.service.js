@@ -3,6 +3,10 @@ const storageNodeService = require('./storage-node.service');
 const healthService = require('./health.service');
 const integrityService = require('./integrity.service');
 const activityService = require('./activity.service');
+const authService = require('./auth.service');
+const uploadRequestService = require('./upload-request.service');
+const notificationService = require('./notification.service');
+const databaseService = require('./database.service');
 const { formatBytes } = require('../utils/formatters');
 
 class DashboardService {
@@ -14,15 +18,12 @@ class DashboardService {
     const healthyNodeCount = nodes.filter(n => n.status === 'healthy').length;
     const totalNodes = nodes.length;
 
-    // Cluster quorum check (at least 2 nodes must be healthy for quorum)
     const quorumMaintained = healthyNodeCount >= 2;
     const clusterHealthy = healthyNodeCount === totalNodes;
 
-    // Track cluster health transitions
     healthService.trackClusterHealthChange(clusterHealthy, healthyNodeCount, totalNodes);
     const systemAvailability = healthService.recordAvailabilitySample(clusterHealthy);
 
-    // Calculate cluster aggregate capacity
     const totalCapacityBytes = nodes.reduce((acc, n) => acc + (n.capacityBytes || 0), 0);
     const totalUsedBytes = nodes.reduce((acc, n) => acc + (n.usedBytes || 0), 0);
     const totalAvailableBytes = Math.max(0, totalCapacityBytes - totalUsedBytes);
@@ -37,7 +38,7 @@ class DashboardService {
         : 'Critical (Quorum Lost)';
 
     const clusterDetail = quorumMaintained
-      ? `Distributed 3x replica placement active across ${healthyNodeCount} of ${totalNodes} nodes. Quorum maintained.`
+      ? `Distributed ${storageNodeService.getEffectiveReplicationFactor()}x replica placement active across ${healthyNodeCount} of ${totalNodes} nodes. Quorum maintained.`
       : `CRITICAL: Fewer than 2 storage nodes active. Quorum lost; some objects may be read-only or unreachable.`;
 
     const recoveryDetail = clusterHealthy
@@ -45,6 +46,11 @@ class DashboardService {
       : `${totalNodes - healthyNodeCount} node(s) currently offline. Redundant replicas can be re-balanced to healthy nodes.`;
 
     const integrity = integrityService.getLastResult(objects.length);
+
+    const users = authService.getUsersWithStats({ includeAdmin: false });
+    const requestStats = uploadRequestService.getRequestStats();
+    const unreadNotifications = notificationService.getUnreadCountForAdmin();
+    const loginActivity = authService.getLoginActivity({ limit: 10 });
 
     return {
       connected: true,
@@ -61,10 +67,27 @@ class DashboardService {
         systemAvailability,
         storageThroughput: '1.42 MB/s'
       },
+      summary: {
+        totalUsers: users.length,
+        activeUsers: users.filter(u => u.status === 'active').length,
+        suspendedUsers: users.filter(u => u.status === 'suspended').length,
+        totalUploadedFiles: requestStats.total,
+        totalStoredObjects: objects.length,
+        pendingApprovals: requestStats.pending,
+        approvedFiles: requestStats.approved,
+        declinedFiles: requestStats.declined,
+        unreadNotifications,
+        totalStorageUsed: formatBytes(totalUsedBytes),
+        totalStorageCapacity: formatBytes(totalCapacityBytes),
+        totalStorageNodes: totalNodes,
+        healthyNodes: healthyNodeCount
+      },
+      recentRegistrations: users.slice(0, 6),
+      recentLogins: loginActivity.slice(0, 8),
       nodes,
       objects,
       replication: {
-        mode: 'Distributed 3x Replication Mesh',
+        mode: `Distributed ${storageNodeService.getEffectiveReplicationFactor()}x Replication Mesh`,
         healthyNodes: healthyNodeCount,
         totalNodes,
         health: clusterHealthy ? 'healthy' : 'degraded',
@@ -85,10 +108,10 @@ class DashboardService {
         totalNodes,
         detail: `Erasure-coded distribution manages replica balance across ${healthyNodeCount} active nodes.`
       },
-      activity: activityService.getActivity()
+      activity: activityService.getActivity(100),
+      settings: databaseService.getSettings()
     };
   }
 }
 
 module.exports = new DashboardService();
-

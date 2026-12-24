@@ -3,6 +3,9 @@ const router = express.Router();
 const storageNodeService = require('../services/storage-node.service');
 const dashboardService = require('../services/dashboard.service');
 const websocketService = require('../services/websocket.service');
+const { requireAdmin } = require('../middleware/auth');
+
+router.use(requireAdmin);
 
 router.get('/', (req, res) => {
   const nodes = storageNodeService.getAllNodes();
@@ -11,9 +14,8 @@ router.get('/', (req, res) => {
 
 router.post('/:id/toggle', async (req, res, next) => {
   try {
-    const node = storageNodeService.toggleNode(req.params.id);
+    const node = storageNodeService.toggleNode(req.params.id, null, req.user);
 
-    // Broadcast updated cluster state to all connected UI clients
     dashboardService.getDashboard().then(data => {
       websocketService.broadcast('dashboard.updated', data);
     }).catch(() => {});
@@ -29,7 +31,7 @@ router.post('/:id/toggle', async (req, res, next) => {
 
 router.post('/repair', async (req, res, next) => {
   try {
-    const result = storageNodeService.repairCluster();
+    const result = storageNodeService.repairCluster(req.user);
 
     dashboardService.getDashboard().then(data => {
       websocketService.broadcast('dashboard.updated', data);
@@ -42,4 +44,3 @@ router.post('/repair', async (req, res, next) => {
 });
 
 module.exports = router;
-

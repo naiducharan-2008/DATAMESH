@@ -4,346 +4,269 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#071322">
-  <meta name="description" content="DATA MESH — Fault-tolerant distributed object storage management with replication, live fault injection, and auto-repair.">
+  <meta name="description" content="DATA MESH — Secure distributed object storage with role-based authentication, file approval workflow, replication, and self-healing.">
   <meta name="api-base-url" content="https://datamesh-api-charannaidu14.onrender.com/api">
-  <title>DATA MESH — Distributed Storage Operations</title>
-  <link rel="stylesheet" href="style.css?v=6758e3e">
+  <title>DATA MESH — Distributed Storage &amp; Approval Platform</title>
+  <link rel="stylesheet" href="style.css?v=2.0.0">
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar" aria-label="Primary navigation">
-      <a class="brand" href="#dashboard" aria-label="DATA MESH home">
-        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        <span>DATA<span class="brand-accent">MESH</span></span>
-      </a>
+  <!-- Initial Loading Overlay while checking active session -->
+  <div class="boot-screen" id="boot-screen" aria-live="polite">
+    <div class="boot-card">
+      <span class="brand-mark large" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <h2>DATA<span class="brand-accent">MESH</span></h2>
+      <div class="spinner"></div>
+      <p>Verifying session...</p>
+    </div>
+  </div>
 
-      <div class="workspace-label">WORKSPACE</div>
-      <nav class="side-nav">
-        <a class="side-link active" href="#dashboard" aria-current="page"><span class="nav-icon" aria-hidden="true">◫</span>Dashboard</a>
-        <a class="side-link" href="#storage"><span class="nav-icon" aria-hidden="true">▤</span>Storage</a>
-        <a class="side-link" href="#nodes"><span class="nav-icon" aria-hidden="true">▦</span>Storage Nodes</a>
-        <a class="side-link" href="#replication"><span class="nav-icon" aria-hidden="true">⤧</span>Replication Mesh</a>
-        <a class="side-link" href="#recovery"><span class="nav-icon" aria-hidden="true">↻</span>Recovery &amp; Healing</a>
-        <a class="side-link" href="#integrity"><span class="nav-icon" aria-hidden="true">◇</span>Data Integrity</a>
-        <a class="side-link" href="#activity"><span class="nav-icon" aria-hidden="true">≡</span>Activity Logs</a>
+  <!-- =========================================================
+       AUTHENTICATION GATE (No guest access allowed)
+       ========================================================= -->
+  <div class="auth-screen" id="auth-screen" hidden>
+    <div class="auth-ambient" aria-hidden="true"></div>
+    <div class="auth-container">
+      <aside class="auth-hero">
+        <div class="brand auth-brand">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>DATA<span class="brand-accent">MESH</span></span>
+        </div>
+        <p class="eyebrow">SECURE DISTRIBUTED OBJECT STORAGE</p>
+        <h1>Store, Review &amp; Protect Your Files</h1>
+        <p class="auth-hero-copy">
+          A fault-tolerant 4-node storage platform with permanent user accounts,
+          private uploads, administrator-controlled approval workflows, and live
+          SHA-256 integrity verification.
+        </p>
+
+        <div class="auth-feature-list">
+          <div class="auth-feature">
+            <span class="auth-feature-icon" aria-hidden="true">🔒</span>
+            <div>
+              <strong>Private Upload Gate</strong>
+              <span>Every upload stays private until reviewed and approved by the administrator.</span>
+            </div>
+          </div>
+          <div class="auth-feature">
+            <span class="auth-feature-icon" aria-hidden="true">▦</span>
+            <div>
+              <strong>3x Distributed Replication</strong>
+              <span>Approved files are replicated across healthy storage nodes with checksum protection.</span>
+            </div>
+          </div>
+          <div class="auth-feature">
+            <span class="auth-feature-icon" aria-hidden="true">◈</span>
+            <div>
+              <strong>Role-Based Security</strong>
+              <span>Strict backend permission enforcement between regular users and cluster administration.</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <section class="auth-panel panel" aria-label="Authentication">
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab active" data-auth-tab="login" role="tab" aria-selected="true">Login</button>
+          <button type="button" class="auth-tab" data-auth-tab="register" role="tab" aria-selected="false">Create Account</button>
+          <button type="button" class="auth-tab auth-tab-admin" data-auth-tab="admin" role="tab" aria-selected="false">Admin Portal</button>
+        </div>
+
+        <div class="auth-alert" id="auth-alert" hidden role="alert"></div>
+
+        <!-- User Login Form -->
+        <form id="login-form" class="auth-form" autocomplete="on" novalidate>
+          <div class="auth-form-header">
+            <h2>Welcome back</h2>
+            <p>Sign in with your account to access shared files and uploads.</p>
+          </div>
+          <label class="field">
+            <span>Email address</span>
+            <input type="email" id="login-email" name="email" placeholder="you@example.com" required autocomplete="email">
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <div class="password-input-wrap">
+              <input type="password" id="login-password" name="password" placeholder="Enter your password" required autocomplete="current-password">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="login-password" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="login-submit-btn">Login</button>
+          <div class="auth-switch-row">
+            <span>New to DATAMESH?</span>
+            <button type="button" class="link-btn" data-auth-tab="register">Create Account</button>
+          </div>
+          <div class="auth-switch-row subtle">
+            <span>Cluster administrator?</span>
+            <button type="button" class="link-btn" data-auth-tab="admin">Open Admin Login</button>
+          </div>
+        </form>
+
+        <!-- User Registration Form -->
+        <form id="register-form" class="auth-form" hidden autocomplete="on" novalidate>
+          <div class="auth-form-header">
+            <h2>Create your account</h2>
+            <p>Register as a regular user to upload files and browse approved content.</p>
+          </div>
+          <label class="field">
+            <span>Full name</span>
+            <input type="text" id="register-name" name="fullName" placeholder="Alex Rivera" required autocomplete="name">
+          </label>
+          <label class="field">
+            <span>Email address</span>
+            <input type="email" id="register-email" name="email" placeholder="alex@example.com" required autocomplete="email">
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <div class="password-input-wrap">
+              <input type="password" id="register-password" name="password" placeholder="At least 6 characters" required autocomplete="new-password">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="register-password" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>Confirm password</span>
+            <div class="password-input-wrap">
+              <input type="password" id="register-confirm" name="confirmPassword" placeholder="Re-enter your password" required autocomplete="new-password">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="register-confirm" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="register-submit-btn">Create Account</button>
+          <div class="auth-switch-row">
+            <span>Already have an account?</span>
+            <button type="button" class="link-btn" data-auth-tab="login">Login</button>
+          </div>
+        </form>
+
+        <!-- Dedicated Admin Login Form -->
+        <form id="admin-login-form" class="auth-form" hidden autocomplete="off" novalidate>
+          <div class="auth-form-header">
+            <span class="state-tag state-admin">RESTRICTED ACCESS</span>
+            <h2>Administrator Login</h2>
+            <p>Authorized cluster administrator entry point. Credentials are validated securely by the backend.</p>
+          </div>
+          <label class="field">
+            <span>Administrator username</span>
+            <input type="text" id="admin-username" name="username" placeholder="Enter admin username" required autocomplete="username">
+          </label>
+          <label class="field">
+            <span>Administrator password</span>
+            <div class="password-input-wrap">
+              <input type="password" id="admin-password" name="password" placeholder="Enter admin password" required autocomplete="current-password">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="admin-password" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="admin-submit-btn">Sign In to Admin Dashboard</button>
+          <div class="auth-switch-row">
+            <span>Regular user?</span>
+            <button type="button" class="link-btn" data-auth-tab="login">Return to User Login</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       AUTHENTICATED APPLICATION SHELL
+       ========================================================= -->
+  <div class="app-shell" id="app-shell" hidden>
+    <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-top-row">
+        <a class="brand" href="#overview" id="brand-home-link" aria-label="DATA MESH home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>DATA<span class="brand-accent">MESH</span></span>
+        </a>
+        <button type="button" class="mobile-close-btn" id="mobile-close-btn" aria-label="Close menu">✕</button>
+      </div>
+
+      <div class="workspace-label" id="sidebar-role-label">WORKSPACE</div>
+      <nav class="side-nav" id="sidebar-nav" aria-label="Dashboard sections">
+        <!-- Populated dynamically based on authenticated role -->
       </nav>
 
       <div class="sidebar-bottom">
-        <div class="sidebar-note">
+        <div class="sidebar-note" id="sidebar-note">
           <span class="note-icon" aria-hidden="true">i</span>
           <div>
-            <strong>Fault-Tolerant Vault</strong>
-            <p>Simulate node crashes and watch the cluster heal and recover replicas automatically.</p>
+            <strong id="sidebar-note-title">Private Upload System</strong>
+            <p id="sidebar-note-copy">Uploads require administrator approval before appearing in Shared Files.</p>
           </div>
         </div>
-        <div class="profile">
-          <span class="profile-mark" aria-hidden="true">DM</span>
-          <span><strong>Mesh Cluster</strong><small class="cluster-mesh-status">4 Nodes Active</small></span>
-          <span class="profile-menu" aria-hidden="true">···</span>
+        <div class="profile" id="sidebar-profile">
+          <span class="profile-mark" id="sidebar-avatar" aria-hidden="true">U</span>
+          <div class="profile-meta">
+            <strong id="sidebar-user-name">User</strong>
+            <small id="sidebar-user-role">Regular User</small>
+          </div>
+          <button type="button" class="icon-button" id="sidebar-logout-btn" title="Log out" aria-label="Log out">↪</button>
         </div>
       </div>
     </aside>
 
     <div class="main-column">
       <header class="topbar">
-        <div class="breadcrumb">
-          <span>Workspace</span><span class="breadcrumb-slash">/</span><strong>Distributed Storage Operations</strong>
+        <div class="topbar-left">
+          <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open menu">☰</button>
+          <div class="breadcrumb">
+            <span id="breadcrumb-root">Workspace</span>
+            <span class="breadcrumb-slash">/</span>
+            <strong id="breadcrumb-current">Overview</strong>
+          </div>
         </div>
-        <a class="topbar-brand" href="#dashboard" aria-label="DATA MESH home"><span>DATA<span class="brand-accent">MESH</span></span></a>
+
         <div class="topbar-actions">
-          <button class="button button-repair-all" id="quick-repair-btn" type="button">⚡ Heal &amp; Rebalance</button>
-          <span class="connection-badge"><i aria-hidden="true"></i> Cluster Active</span>
-          <span class="top-avatar" aria-label="Workspace account">DM</span>
+          <button class="button button-repair-all admin-only-el" id="quick-repair-btn" type="button" hidden>⚡ Heal &amp; Rebalance</button>
+          <span class="connection-badge" id="topbar-status-badge"><i aria-hidden="true"></i> Connected</span>
+
+          <!-- Notification Bell -->
+          <div class="notif-wrapper">
+            <button type="button" class="icon-button notif-bell-btn" id="notif-bell-btn" aria-label="Notifications" aria-expanded="false">
+              <span aria-hidden="true">🔔</span>
+              <span class="notif-badge" id="notif-badge" hidden>0</span>
+            </button>
+            <div class="notif-dropdown panel" id="notif-dropdown" hidden>
+              <div class="notif-dropdown-header">
+                <strong>Notifications</strong>
+                <button type="button" class="link-btn small" id="notif-mark-all-btn">Mark all read</button>
+              </div>
+              <div class="notif-dropdown-list" id="notif-dropdown-list"></div>
+              <div class="notif-dropdown-footer">
+                <button type="button" class="link-btn small" id="notif-view-all-btn">View all notifications</button>
+              </div>
+            </div>
+          </div>
+
+          <span class="top-avatar" id="topbar-avatar" aria-label="Account">U</span>
+          <button type="button" class="button button-muted btn-sm" id="topbar-logout-btn">Logout</button>
         </div>
       </header>
 
-      <main id="dashboard">
-        <section class="welcome-section" aria-labelledby="welcome-title">
-          <div>
-            <p class="eyebrow">DISTRIBUTED OBJECT STORAGE CLUSTER</p>
-            <h1 id="welcome-title">DATA MESH</h1>
-            <p class="welcome-copy">Fault-tolerant distributed object storage operations. Store, replicate, verify, and auto-repair data across independently failing storage nodes.</p>
-          </div>
-          <div class="quick-actions-bar">
-            <a class="button button-primary" href="#storage"><span aria-hidden="true">↑</span> Upload New Object</a>
-            <a class="button button-muted" href="#nodes"><span aria-hidden="true">▦</span> Manage Nodes &amp; Faults</a>
-            <a class="button button-muted" href="#integrity"><span aria-hidden="true">◇</span> Check Integrity</a>
-          </div>
-        </section>
-
-        <section class="connection-banner" id="connect" aria-label="Cluster connection status">
-          <span class="banner-symbol" aria-hidden="true">⚡</span>
-          <div class="banner-copy">
-            <strong id="banner-title">Distributed 4-Node Mesh Active</strong>
-            <p id="banner-description">Storage replication, fault injection, and self-healing engine operational across 4 virtual storage nodes.</p>
-          </div>
-          <span class="state-tag state-real banner-tag">ACTIVE CLUSTER</span>
-        </section>
-
-        <!-- System Overview Metrics Grid -->
-        <section class="section-block" aria-labelledby="overview-title">
-          <div class="section-heading">
-            <div><p class="eyebrow">AT A GLANCE</p><h2 id="overview-title">System overview</h2></div>
-            <span class="section-meta"><span class="state-indicator online"></span> Live Cluster Telemetry</span>
-          </div>
-          <div class="metric-grid">
-            <article class="panel metric-card" data-state="real">
-              <div class="metric-heading"><span>Storage capacity</span><span class="metric-icon" aria-hidden="true">▤</span></div>
-              <strong class="metric-value">—</strong>
-              <span class="metric-caption">Aggregate cluster capacity</span>
-              <span class="metric-foot">Combined capacity of 4 storage nodes</span>
-            </article>
-            <article class="panel metric-card" data-state="real">
-              <div class="metric-heading"><span>Available storage</span><span class="metric-icon" aria-hidden="true">◫</span></div>
-              <strong class="metric-value">—</strong>
-              <span class="metric-caption">Free cluster space</span>
-              <span class="metric-foot">Available for replication</span>
-            </article>
-            <article class="panel metric-card" data-state="real">
-              <div class="metric-heading"><span>Node health</span><span class="metric-icon" aria-hidden="true">▦</span></div>
-              <strong class="metric-value">—</strong>
-              <span class="metric-caption">Active / Total nodes</span>
-              <span class="metric-foot">Healthy storage nodes</span>
-            </article>
-            <article class="panel metric-card" data-state="real">
-              <div class="metric-heading"><span>Cluster readiness</span><span class="metric-icon" aria-hidden="true">⤧</span></div>
-              <strong class="metric-value">—</strong>
-              <span class="metric-caption">Replication health</span>
-              <span class="metric-foot">Quorum state &amp; erasure mesh</span>
-            </article>
-            <article class="panel metric-card" data-state="real">
-              <div class="metric-heading"><span>Observed availability</span><span class="metric-icon" aria-hidden="true">◷</span></div>
-              <strong class="metric-value">—</strong>
-              <span class="metric-caption">Uptime SLA observed</span>
-              <span class="metric-foot">Measured since server started</span>
-            </article>
-            <article class="panel metric-card" data-state="real">
-              <div class="metric-heading"><span>Storage throughput</span><span class="metric-icon" aria-hidden="true">⌁</span></div>
-              <strong class="metric-value">—</strong>
-              <span class="metric-caption">Cluster I/O transfer rate</span>
-              <span class="metric-foot">Real-time replication throughput</span>
-            </article>
-          </div>
-        </section>
-
-        <!-- Storage & Upload -->
-        <section class="content-grid section-block" id="storage" aria-label="Storage capacity and objects">
-          <article class="panel detail-panel capacity-panel" data-state="real">
-            <div class="panel-heading">
-              <div><p class="eyebrow">CAPACITY</p><h3>Storage volume usage</h3></div>
-              <span class="state-tag state-real capacity-status-tag">NORMAL</span>
-            </div>
-            <div class="usage-visual">
-              <div class="usage-ring" aria-hidden="true"><span>—</span></div>
-              <div class="usage-summary">
-                <strong class="capacity-summary-title">Distributed storage mesh</strong>
-                <p class="capacity-summary-detail">Total data distributed across nodes.</p>
-                <span class="muted-label">Used <b class="capacity-used">—</b></span>
-                <span class="muted-label">Available <b class="capacity-available">—</b></span>
-              </div>
-            </div>
-            <div class="empty-inline capacity-note">
-              <span class="empty-icon" aria-hidden="true">i</span>
-              <span>Replication factor: 3x redundancy per object across storage nodes.</span>
-            </div>
-          </article>
-
-          <article class="panel detail-panel upload-panel">
-            <div class="panel-heading">
-              <div><p class="eyebrow">OBJECT STORAGE</p><h3>Upload objects</h3></div>
-              <span class="state-tag state-real upload-status-tag">READY</span>
-            </div>
-            <div class="upload-zone" id="drop-zone" aria-label="Upload objects to distributed storage">
-              <span class="upload-icon" aria-hidden="true">↑</span>
-              <strong>Drag &amp; drop files here to replicate</strong>
-              <p aria-live="polite" class="upload-status-text">Select files to upload and replicate automatically across healthy nodes.</p>
-              <button class="button button-primary upload-trigger-btn" type="button">Select files</button>
-              <input class="object-upload-input" type="file" hidden>
-            </div>
-          </article>
-        </section>
-
-        <!-- Object Browser Table -->
-        <section class="section-block" id="objects" aria-labelledby="objects-title">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">OBJECT BROWSER</p>
-              <h2 id="objects-title">Stored objects</h2>
-              <p class="section-description">Objects stored with SHA-256 metadata and distributed across available nodes. Download, test corruption, or delete anytime.</p>
-            </div>
-            <span class="section-meta object-section-meta">Loading objects...</span>
-          </div>
-          <div class="panel table-panel">
-            <div class="table-toolbar">
-              <label class="search-box">
-                <span aria-hidden="true">⌕</span>
-                <input type="search" aria-label="Search objects" placeholder="Search objects...">
-              </label>
-              <label class="filter-button">
-                Filter
-                <select class="filter-select" aria-label="Filter objects">
-                  <option value="all">All objects</option>
-                  <option value="large">Over 1 MB</option>
-                  <option value="recent">Modified recently</option>
-                </select>
-              </label>
-            </div>
-            <div class="data-table" role="table" aria-label="Object list">
-              <div class="table-row table-header" role="row">
-                <span>OBJECT NAME</span>
-                <span>SIZE</span>
-                <span>REPLICAS</span>
-                <span>LAST MODIFIED</span>
-                <span>STATUS</span>
-                <span style="text-align: right;">ACTIONS</span>
-              </div>
-              <div class="table-empty" role="row">
-                <span class="empty-icon large" aria-hidden="true">▤</span>
-                <strong>No objects stored yet</strong>
-                <p>Upload a file using the upload zone above to replicate it across the cluster.</p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Storage Nodes & Fault Injection -->
-        <section class="section-block nodes-section" id="nodes" aria-labelledby="nodes-title">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">FAULT TOLERANCE &amp; INFRASTRUCTURE</p>
-              <h2 id="nodes-title">Storage nodes</h2>
-              <p class="section-description">Test cluster resilience by simulating node failures. The system automatically preserves quorum and reads from remaining healthy replicas.</p>
-            </div>
-            <span class="state-tag state-real node-health-tag">4/4 HEALTHY</span>
-          </div>
-          <!-- Quorum bar -->
-          <div class="quorum-bar">
-            <div class="quorum-segment active" data-node="1"></div>
-            <div class="quorum-segment active" data-node="2"></div>
-            <div class="quorum-segment active" data-node="3"></div>
-            <div class="quorum-segment active" data-node="4"></div>
-            <span class="quorum-label">QUORUM INTEGRITY</span>
-          </div>
-          <div class="nodes-container" id="nodes-grid">
-            <!-- Rendered dynamically by app.js -->
-          </div>
-        </section>
-
-        <!-- Replication Topology -->
-        <section class="section-block" id="replication" aria-labelledby="replication-title">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">DATA PROTECTION</p>
-              <h2 id="replication-title">Replication topology</h2>
-              <p class="section-description">Distributed 3x replica placement across independent storage nodes.</p>
-            </div>
-            <span class="state-tag state-real replication-status-tag">CLUSTER READY</span>
-          </div>
-          <article class="panel replication-panel">
-            <div class="topology" id="replication-topology" aria-label="Cluster nodes replication map">
-              <!-- Rendered dynamically -->
-            </div>
-            <div class="topology-note">
-              <span class="state-indicator online"></span>
-              <span class="replication-detail">Replication active. 3x replication factor enforced.</span>
-            </div>
-          </article>
-        </section>
-
-        <!-- Recovery & Self-Healing -->
-        <section class="section-block" id="recovery" aria-labelledby="recovery-title">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">RESILIENCE PIPELINE</p>
-              <h2 id="recovery-title">Recovery &amp; self-healing</h2>
-              <p class="section-description">Observe automatic healing pipelines and failure event history.</p>
-            </div>
-            <span class="state-tag state-real recovery-status-tag">NO FAILURES</span>
-          </div>
-          <div class="content-grid recovery-grid">
-            <article class="panel detail-panel recovery-panel">
-              <div class="panel-heading">
-                <div><p class="eyebrow">HEALING PIPELINE</p><h3>Recovery workflow</h3></div>
-                <span class="state-tag state-real recovery-workflow-tag">HEALTHY</span>
-              </div>
-              <ol class="recovery-steps" id="recovery-steps">
-                <li><span class="step-marker">1</span><div><strong>Node reachability</strong><small>Continuous health probe</small></div></li>
-                <li><span class="step-marker">2</span><div><strong>Replica quorum check</strong><small>Verifying 3x replicas</small></div></li>
-                <li><span class="step-marker">3</span><div><strong>Self-healing engine</strong><small>Active rebalancing</small></div></li>
-              </ol>
-            </article>
-            <article class="panel detail-panel history-panel">
-              <div class="panel-heading">
-                <div><p class="eyebrow">EVENT HISTORY</p><h3>Observed cluster events</h3></div>
-              </div>
-              <div class="compact-empty recovery-history">
-                <span class="empty-icon" aria-hidden="true">↻</span>
-                <strong>No node health changes observed</strong>
-                <p>Node outage and recovery events will appear here in real time.</p>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <!-- Data Integrity Verification -->
-        <section class="section-block" id="integrity" aria-labelledby="integrity-title">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">VERIFICATION &amp; CHECKSUMS</p>
-              <h2 id="integrity-title">Data integrity &amp; repair</h2>
-              <p class="section-description">Scan every replica across all active storage nodes against its recorded SHA-256 hash. If corruption is detected, auto-heal restores the replica from healthy copies.</p>
-            </div>
-            <span class="state-tag state-real integrity-status-tag">READY</span>
-          </div>
-          <article class="panel integrity-panel">
-            <div class="integrity-overview">
-              <div class="integrity-stat"><span>Verified objects</span><strong class="integrity-check-count">0/0</strong><small class="integrity-check-caption">Checks ready</small></div>
-              <div class="integrity-stat"><span>Verification status</span><strong class="small-value integrity-check-status">Ready to scan</strong><small>Streams replicas &amp; checks SHA-256</small></div>
-              <div class="integrity-stat"><span>Corruption detected</span><strong class="small-value integrity-corruption-status">0 issues</strong><small>Auto-repair can restore damaged blocks</small></div>
-              <div class="integrity-stat"><span>Algorithm</span><strong class="small-value integrity-checksum-details">SHA-256 / MD5</strong><small>Cryptographic hash verification</small></div>
-            </div>
-            <div class="verification-controls">
-              <button class="button button-primary integrity-check-button" type="button">Run integrity check</button>
-              <button class="button button-secondary integrity-repair-button" type="button">Auto-repair replicas</button>
-            </div>
-            <div class="verification-empty">
-              <span class="empty-icon" aria-hidden="true">◇</span>
-              <div>
-                <strong class="integrity-result-title">Integrity verification ready</strong>
-                <p class="integrity-result-detail">Click "Run integrity check" to verify stored object replicas across all nodes.</p>
-              </div>
-            </div>
-            <div class="integrity-breakdown" id="integrity-breakdown-table" hidden>
-              <!-- Populated dynamically -->
-            </div>
-          </article>
-        </section>
-
-        <!-- Activity Audit Feed -->
-        <section class="section-block" id="activity" aria-labelledby="activity-title">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">AUDIT TRAIL</p>
-              <h2 id="activity-title">Live activity log</h2>
-              <p class="section-description">Timestamped operational log of all cluster uploads, downloads, node toggles, and repair tasks.</p>
-            </div>
-            <span class="state-tag state-real activity-status-tag">LIVE AUDIT</span>
-          </div>
-          <article class="panel activity-panel">
-            <div class="event-header"><span>TIME</span><span>EVENT TYPE</span><span>STATUS</span><span>MESSAGE</span></div>
-            <div class="activity-empty"><span class="empty-icon" aria-hidden="true">≡</span><strong>No events logged yet</strong><p>Cluster events will appear here in real time.</p></div>
-          </article>
-        </section>
+      <main id="dashboard-main" class="dashboard-main">
+        <!-- Rendered dynamically for User Dashboard or Admin Dashboard views -->
       </main>
 
       <footer class="footer">
-        <a class="brand footer-brand" href="#dashboard">
+        <span class="brand footer-brand">
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <span>DATA<span class="brand-accent">MESH</span></span>
-        </a>
-        <span>Fault-tolerant distributed object storage operations.</span>
-        <span class="footer-status"><i></i> Cluster operational</span>
+        </span>
+        <span>Secure distributed object storage with admin-controlled file approval.</span>
+        <span class="footer-status" id="footer-status"><i></i> Session active</span>
       </footer>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODALS (Confirmation, Decline Reason, File Preview/Details, User Details)
+       ========================================================= -->
+  <div class="modal-overlay" id="modal-overlay" hidden>
+    <div class="modal-card panel" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h3 id="modal-title">Dialog</h3>
+        <button type="button" class="icon-button modal-close-btn" id="modal-close-btn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer" id="modal-footer"></div>
     </div>
   </div>
 
@@ -357,9 +280,9 @@
     </defs>
   </svg>
 
-  <!-- Toast notification banner -->
+  <!-- Toast notifications -->
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="app.js?v=6758e3e" defer></script>
+  <script src="app.js?v=2.0.0" defer></script>
 </body>
 </html>

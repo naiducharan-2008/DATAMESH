@@ -16,3 +16,6 @@ Thumbs.db
 # Storage data
 data/
 
+# Local IDE metadata
+.allai/
+

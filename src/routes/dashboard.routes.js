@@ -1,8 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const dashboardService = require('../services/dashboard.service');
+const { requireAdmin } = require('../middleware/auth');
 
-router.get('/dashboard', async (req, res, next) => {
+router.get('/dashboard', requireAdmin, async (req, res, next) => {
   try {
     const data = await dashboardService.getDashboard();
     res.json(data);
@@ -12,4 +13,3 @@ router.get('/dashboard', async (req, res, next) => {
 });
 
 module.exports = router;
-

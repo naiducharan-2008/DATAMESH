@@ -2,6 +2,7 @@ const http = require('http');
 const app = require('./app');
 const config = require('./config');
 const storageNodeService = require('./services/storage-node.service');
+const authService = require('./services/auth.service');
 const websocketService = require('./services/websocket.service');
 const dashboardService = require('./services/dashboard.service');
 
@@ -10,16 +11,16 @@ const server = http.createServer(app);
 // Initialize WebSockets
 websocketService.initialize(server, '/ws');
 
-// Periodic background polling & broadcasting to connected clients
+// Periodic background polling & broadcasting to connected admin clients
 let pollInterval = null;
 
 function startBackgroundPolling() {
   if (pollInterval) clearInterval(pollInterval);
   pollInterval = setInterval(async () => {
     try {
-      if (websocketService.clients.size > 0) {
+      if (websocketService.hasAdminClients()) {
         const dashboard = await dashboardService.getDashboard();
-        websocketService.broadcast('dashboard.updated', dashboard);
+        websocketService.broadcastToRole('admin', 'dashboard.updated', dashboard);
       }
     } catch {}
   }, config.monitoring.pollIntervalMs);
@@ -59,9 +60,12 @@ function startServer(port = config.server.port, host = config.server.host) {
   return new Promise(resolve => {
     server.listen(port, host, () => {
       storageNodeService.initialize();
+      const admin = authService.initializeAdmin();
       console.log(`====================================================`);
       console.log(` DATA MESH Distributed Storage running on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
       console.log(` Active Storage Mode: Built-in Distributed Virtual Mesh (4 Nodes)`);
+      console.log(` Auth System: Persistent DB + scrypt + RBAC enabled`);
+      console.log(` Admin Account: ${admin ? 'Configured via private environment' : 'NOT CONFIGURED (set ADMIN_USERNAME & ADMIN_PASSWORD)'}`);
       console.log(`====================================================`);
 
       startBackgroundPolling();
@@ -84,4 +88,3 @@ module.exports = {
   app,
   startServer
 };
-

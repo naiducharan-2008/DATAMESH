@@ -38,12 +38,33 @@ const config = {
       .map(origin => origin.trim())
       .filter(Boolean)
   },
+  auth: {
+    adminUsername: (process.env.ADMIN_USERNAME || '').trim(),
+    adminPassword: process.env.ADMIN_PASSWORD || '',
+    sessionTtlMs: Math.max(1, Number(process.env.SESSION_TTL_HOURS || 24)) * 60 * 60 * 1000,
+    cookieName: 'datamesh_session'
+  },
+  storage: {
+    dataDir: path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data')),
+    get databaseFile() {
+      return path.join(this.dataDir, 'database.json');
+    },
+    get nodesDir() {
+      return path.join(this.dataDir, 'nodes');
+    },
+    get metadataFile() {
+      return path.join(this.dataDir, 'metadata.json');
+    },
+    get privateUploadsDir() {
+      return path.join(this.dataDir, 'private', 'uploads');
+    }
+  },
   minio: {
     endpoint: process.env.MINIO_ENDPOINT || 'localhost',
     port: Number(process.env.MINIO_PORT || 9001),
     useSSL: process.env.MINIO_USE_SSL === 'true',
-    accessKey: process.env.MINIO_ACCESS_KEY || 'admin',
-    secretKey: process.env.MINIO_SECRET_KEY || 'admin12345',
+    accessKey: process.env.MINIO_ACCESS_KEY || '',
+    secretKey: process.env.MINIO_SECRET_KEY || '',
     bucket: process.env.MINIO_BUCKET || 'data-mesh-bucket',
     nodeEndpoints: (process.env.MINIO_NODE_ENDPOINTS || 'localhost:9001,localhost:9002,localhost:9003,localhost:9004')
       .split(',')
@@ -57,4 +78,3 @@ const config = {
 };
 
 module.exports = config;
-

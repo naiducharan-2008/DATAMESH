@@ -1,5 +1,4 @@
 const fs = require('fs');
-const path = require('path');
 const { createHash } = require('crypto');
 const storageNodeService = require('./storage-node.service');
 const activityService = require('./activity.service');
@@ -30,7 +29,7 @@ class IntegrityService {
     };
   }
 
-  async verify(force = false) {
+  async verify(force = false, actor = null) {
     storageNodeService.initialize();
     const objects = storageNodeService.listObjects();
 
@@ -54,8 +53,6 @@ class IntegrityService {
 
     for (const object of objects) {
       let objectCorrupted = false;
-      let checkedReplicas = 0;
-      let matchingReplicas = 0;
       const replicaReports = [];
 
       for (const nodeId of object.replicas) {
@@ -65,7 +62,7 @@ class IntegrityService {
           continue;
         }
 
-        const filePath = path.join(storageNodeService.baseDir, nodeId, object.name);
+        const filePath = storageNodeService.getReplicaPath(nodeId, object.name);
         if (!fs.existsSync(filePath)) {
           replicaReports.push({ nodeId, status: 'replica-missing' });
           objectCorrupted = true;
@@ -75,10 +72,8 @@ class IntegrityService {
         try {
           const buf = fs.readFileSync(filePath);
           const computedHash = createHash('sha256').update(buf).digest('hex');
-          checkedReplicas++;
 
           if (computedHash === object.sha256) {
-            matchingReplicas++;
             replicaReports.push({ nodeId, status: 'verified', hash: computedHash });
           } else {
             objectCorrupted = true;
@@ -128,18 +123,20 @@ class IntegrityService {
     activityService.recordActivity({
       type: 'integrity check',
       status: result.failed ? 'warning' : 'ok',
-      message: result.detail
+      message: result.detail,
+      actorId: actor?.id || null,
+      actorName: actor?.fullName || null,
+      actorRole: actor?.role || null
     });
 
     return result;
   }
 
-  async autoRepair() {
-    const repairResult = storageNodeService.repairCluster();
-    await this.verify(true);
+  async autoRepair(actor = null) {
+    const repairResult = storageNodeService.repairCluster(actor);
+    await this.verify(true, actor);
     return repairResult;
   }
 }
 
 module.exports = new IntegrityService();
-

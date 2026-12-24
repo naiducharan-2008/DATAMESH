@@ -1,11 +1,33 @@
 const { WebSocketServer } = require('ws');
 const config = require('../config');
+const authService = require('./auth.service');
+const { parseCookies } = require('../middleware/auth');
 
 class WebSocketService {
   constructor() {
     this.wss = null;
-    this.clients = new Set();
+    this.clients = new Set(); // Set<{ ws, userId, role }>
     this.pingInterval = null;
+  }
+
+  extractWsToken(req) {
+    try {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const tokenParam = url.searchParams.get('token');
+      if (tokenParam) return tokenParam.trim();
+    } catch {}
+
+    const authHeader = req.headers?.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      return authHeader.slice(7).trim();
+    }
+
+    const cookies = parseCookies(req.headers?.cookie);
+    if (cookies[config.auth.cookieName]) {
+      return cookies[config.auth.cookieName];
+    }
+
+    return null;
   }
 
   initialize(httpServer, path = '/ws') {
@@ -18,51 +40,96 @@ class WebSocketService {
       }
     });
 
-    this.wss.on('connection', ws => {
+    this.wss.on('connection', (ws, req) => {
+      const token = this.extractWsToken(req);
+      const auth = authService.authenticateToken(token);
+      if (!auth) {
+        try {
+          ws.close(4001, 'Authentication required');
+        } catch {}
+        return;
+      }
+
+      const clientRecord = {
+        ws,
+        userId: auth.user.id,
+        role: auth.user.role
+      };
+
       ws.isAlive = true;
-      this.clients.add(ws);
+      this.clients.add(clientRecord);
 
       ws.on('pong', () => {
         ws.isAlive = true;
       });
 
       ws.on('close', () => {
-        this.clients.delete(ws);
+        this.clients.delete(clientRecord);
       });
 
       ws.on('error', () => {
-        this.clients.delete(ws);
+        this.clients.delete(clientRecord);
       });
     });
 
     this.pingInterval = setInterval(() => {
-      for (const ws of this.clients) {
-        if (!ws.isAlive) {
-          this.clients.delete(ws);
-          ws.terminate();
+      for (const client of this.clients) {
+        if (!client.ws.isAlive) {
+          this.clients.delete(client);
+          client.ws.terminate();
           continue;
         }
-        ws.isAlive = false;
-        ws.ping();
+        client.ws.isAlive = false;
+        client.ws.ping();
       }
     }, 30000);
 
     return this.wss;
   }
 
-  broadcast(type, data) {
-    if (!this.wss || !this.clients.size) return;
+  hasAdminClients() {
+    for (const c of this.clients) {
+      if (c.role === 'admin' && c.ws.readyState === 1) return true;
+    }
+    return false;
+  }
 
+  broadcastToRole(role, type, data) {
+    if (!this.wss || !this.clients.size) return;
     const payload = JSON.stringify({ type, data });
     for (const client of this.clients) {
-      if (client.readyState === 1) { // OPEN
+      if (client.role === role && client.ws.readyState === 1) {
         try {
-          client.send(payload);
+          client.ws.send(payload);
         } catch {
           this.clients.delete(client);
         }
       }
     }
+  }
+
+  broadcastToUser(userId, type, data) {
+    if (!this.wss || !this.clients.size) return;
+    const payload = JSON.stringify({ type, data });
+    for (const client of this.clients) {
+      if (client.userId === userId && client.ws.readyState === 1) {
+        try {
+          client.ws.send(payload);
+        } catch {
+          this.clients.delete(client);
+        }
+      }
+    }
+  }
+
+  broadcast(type, data) {
+    // Only broadcast full dashboard data to admins; send safe refresh signal to regular users
+    if (type === 'dashboard.updated') {
+      this.broadcastToRole('admin', type, data);
+      this.broadcastToRole('user', 'user.refresh', { updatedAt: new Date().toISOString() });
+      return;
+    }
+    this.broadcastToRole('admin', type, data);
   }
 
   close() {
@@ -73,7 +140,7 @@ class WebSocketService {
     if (this.wss) {
       for (const client of this.clients) {
         try {
-          client.close();
+          client.ws.close();
         } catch {}
       }
       this.clients.clear();
@@ -84,4 +151,3 @@ class WebSocketService {
 }
 
 module.exports = new WebSocketService();
-

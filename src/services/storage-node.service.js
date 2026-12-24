@@ -1,12 +1,21 @@
 const fs = require('fs');
 const path = require('path');
-const { createHash } = require('crypto');
+const crypto = require('crypto');
+const config = require('../config');
 const activityService = require('./activity.service');
+const databaseService = require('./database.service');
 const { formatBytes } = require('../utils/formatters');
+
+function sanitizeFileName(name) {
+  const base = path.basename(String(name || 'file')).replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_').trim();
+  if (!base || base === '.' || base === '..') {
+    return `file-${Date.now()}`;
+  }
+  return base.slice(0, 180);
+}
 
 class StorageNodeService {
   constructor() {
-    this.baseDir = path.resolve(process.cwd(), 'data', 'nodes');
     this.replicationFactor = 3; // 3 replicas per object
 
     this.nodes = [
@@ -64,9 +73,50 @@ class StorageNodeService {
       }
     ];
 
-    this.metadataFile = path.resolve(process.cwd(), 'data', 'metadata.json');
     this.objects = new Map(); // objectName -> metadata
     this.initialized = false;
+    this.initializedBaseDir = null;
+  }
+
+  get baseDir() {
+    return config.storage.nodesDir;
+  }
+
+  get metadataFile() {
+    return config.storage.metadataFile;
+  }
+
+  getEffectiveReplicationFactor() {
+    try {
+      const s = databaseService.getSettings();
+      if (Number.isFinite(s.replicationFactor) && s.replicationFactor >= 1 && s.replicationFactor <= 4) {
+        return s.replicationFactor;
+      }
+    } catch {}
+    return this.replicationFactor;
+  }
+
+  getReplicaPath(nodeId, objectName) {
+    const safeNodeId = path.basename(String(nodeId || ''));
+    const safeFile = sanitizeFileName(objectName);
+    const nodeDir = path.resolve(this.baseDir, safeNodeId);
+    const resolved = path.resolve(nodeDir, safeFile);
+    if (!resolved.startsWith(nodeDir + path.sep) && resolved !== nodeDir) {
+      throw new Error('Invalid object path');
+    }
+    return resolved;
+  }
+
+  ensureUniqueObjectName(originalName) {
+    this.initialize();
+    const safe = sanitizeFileName(originalName);
+    if (!this.objects.has(safe)) {
+      return safe;
+    }
+    const ext = path.extname(safe);
+    const stem = safe.slice(0, safe.length - ext.length) || 'file';
+    const suffix = crypto.randomBytes(3).toString('hex');
+    return `${stem}-${suffix}${ext}`;
   }
 
   ensureDirectories() {
@@ -83,12 +133,21 @@ class StorageNodeService {
   }
 
   loadMetadata() {
+    this.objects.clear();
     try {
       if (fs.existsSync(this.metadataFile)) {
         const raw = fs.readFileSync(this.metadataFile, 'utf8');
         const data = JSON.parse(raw);
-        for (const item of data) {
-          this.objects.set(item.name, item);
+        if (Array.isArray(data)) {
+          for (const item of data) {
+            if (item && item.name) {
+              // Treat legacy objects as approved so existing data keeps working
+              if (!item.approvalStatus) {
+                item.approvalStatus = 'approved';
+              }
+              this.objects.set(item.name, item);
+            }
+          }
         }
       }
     } catch (err) {
@@ -103,18 +162,21 @@ class StorageNodeService {
         fs.mkdirSync(dir, { recursive: true });
       }
       const data = Array.from(this.objects.values());
-      fs.writeFileSync(this.metadataFile, JSON.stringify(data, null, 2), 'utf8');
+      const tmp = `${this.metadataFile}.tmp-${process.pid}-${Date.now()}`;
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+      fs.renameSync(tmp, this.metadataFile);
     } catch (err) {
       console.error('[StorageNode] Failed to save metadata:', err.message);
     }
   }
 
   initialize() {
-    if (this.initialized) return;
+    if (this.initialized && this.initializedBaseDir === this.baseDir) return;
     this.ensureDirectories();
     this.loadMetadata();
     this.recalculateNodeUsage();
     this.initialized = true;
+    this.initializedBaseDir = this.baseDir;
     console.log(`[StorageNode] Initialized ${this.nodes.length} distributed nodes in ${this.baseDir}`);
   }
 
@@ -125,9 +187,10 @@ class StorageNodeService {
       if (fs.existsSync(nodeDir)) {
         const files = fs.readdirSync(nodeDir);
         for (const file of files) {
+          if (file === '.gitkeep') continue;
           try {
             const stat = fs.statSync(path.join(nodeDir, file));
-            totalSize += stat.size;
+            if (stat.isFile()) totalSize += stat.size;
           } catch {}
         }
       }
@@ -149,9 +212,9 @@ class StorageNodeService {
   }
 
   getAllNodes() {
+    this.initialize();
     this.recalculateNodeUsage();
     return this.nodes.map(node => {
-      // Count replicas on this node
       let replicaCount = 0;
       for (const obj of this.objects.values()) {
         if (obj.replicas && obj.replicas.includes(node.id)) {
@@ -165,10 +228,13 @@ class StorageNodeService {
     });
   }
 
-  toggleNode(nodeId, explicitStatus = null) {
+  toggleNode(nodeId, explicitStatus = null, actor = null) {
+    this.initialize();
     const node = this.getNode(nodeId);
     if (!node) {
-      throw new Error(`Node not found: ${nodeId}`);
+      const err = new Error(`Node not found: ${nodeId}`);
+      err.status = 404;
+      throw err;
     }
 
     const previousStatus = node.status;
@@ -179,20 +245,22 @@ class StorageNodeService {
     }
 
     const isRestored = node.status === 'healthy' && previousStatus === 'offline';
-    const isDegraded = node.status === 'offline';
 
     activityService.recordRecovery({
       type: isRestored ? 'node restored' : 'node offline',
       status: isRestored ? 'ok' : 'warning',
       message: isRestored
         ? `${node.name} (${node.endpoint}) is back online and operational`
-        : `${node.name} (${node.endpoint}) went offline (fault simulated)`
+        : `${node.name} (${node.endpoint}) went offline (fault simulated)`,
+      actorId: actor?.id || null,
+      actorName: actor?.fullName || null,
+      actorRole: actor?.role || null
     });
 
     return node;
   }
 
-  async storeObject(objectName, buffer) {
+  async storeObject(objectName, buffer, extraMeta = {}) {
     this.initialize();
     const healthyNodes = this.getHealthyNodes();
 
@@ -200,45 +268,64 @@ class StorageNodeService {
       throw new Error('Storage unavailable: no healthy storage nodes in cluster');
     }
 
-    const sha256 = createHash('sha256').update(buffer).digest('hex');
-    const md5 = createHash('md5').update(buffer).digest('hex');
+    const safeName = sanitizeFileName(objectName);
+    const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+    const md5 = crypto.createHash('md5').update(buffer).digest('hex');
+    const requiredReplicas = this.getEffectiveReplicationFactor();
 
     // Pick nodes with least used space among healthy nodes
     const sorted = [...healthyNodes].sort((a, b) => a.usedBytes - b.usedBytes);
-    const targetCount = Math.min(this.replicationFactor, sorted.length);
+    const targetCount = Math.min(requiredReplicas, sorted.length);
     const targetNodes = sorted.slice(0, targetCount);
 
     const replicas = [];
     for (const node of targetNodes) {
-      const filePath = path.join(this.baseDir, node.id, objectName);
+      const filePath = this.getReplicaPath(node.id, safeName);
       fs.writeFileSync(filePath, buffer);
       replicas.push(node.id);
     }
 
     const meta = {
-      name: objectName,
-      size: `${(buffer.length / 1024).toFixed(2)} KB`,
+      name: safeName,
+      originalName: extraMeta.originalName || safeName,
+      mimeType: extraMeta.mimeType || 'application/octet-stream',
+      size: formatBytes(buffer.length),
       sizeBytes: buffer.length,
       sha256,
       md5,
       etag: md5,
       replicas,
-      requiredReplicas: this.replicationFactor,
+      requiredReplicas,
       lastModified: new Date().toISOString(),
-      status: 'available'
+      status: 'available',
+      approvalStatus: extraMeta.approvalStatus || 'approved',
+      uploaderId: extraMeta.uploaderId || null,
+      uploaderName: extraMeta.uploaderName || 'Administrator',
+      uploaderEmail: extraMeta.uploaderEmail || null,
+      requestId: extraMeta.requestId || null,
+      approvedAt: extraMeta.approvedAt || new Date().toISOString(),
+      approvedBy: extraMeta.approvedBy || null
     };
 
-    this.objects.set(objectName, meta);
+    this.objects.set(safeName, meta);
     this.saveMetadata();
     this.recalculateNodeUsage();
 
     activityService.recordActivity({
       type: 'object uploaded',
       status: 'ok',
-      message: `${objectName} stored across ${replicas.length} nodes (${replicas.join(', ')})`
+      message: `${safeName} stored across ${replicas.length} nodes (${replicas.join(', ')})`,
+      actorId: extraMeta.approvedBy || extraMeta.uploaderId || null,
+      actorName: extraMeta.uploaderName || 'Administrator',
+      actorRole: extraMeta.actorRole || null
     });
 
     return meta;
+  }
+
+  getObjectMeta(objectName) {
+    this.initialize();
+    return this.objects.get(objectName) || null;
   }
 
   retrieveObject(objectName) {
@@ -248,11 +335,10 @@ class StorageNodeService {
       throw new Error(`Object not found: ${objectName}`);
     }
 
-    // Try finding an online node that has this replica
     for (const nodeId of meta.replicas) {
       const node = this.getNode(nodeId);
       if (node && node.status === 'healthy') {
-        const filePath = path.join(this.baseDir, nodeId, objectName);
+        const filePath = this.getReplicaPath(nodeId, objectName);
         if (fs.existsSync(filePath)) {
           const buffer = fs.readFileSync(filePath);
           return { buffer, metadata: meta, servedBy: node.id };
@@ -263,15 +349,17 @@ class StorageNodeService {
     throw new Error(`Object unavailable: All nodes holding replicas for "${objectName}" are offline`);
   }
 
-  deleteObject(objectName) {
+  deleteObject(objectName, actor = null) {
     this.initialize();
     const meta = this.objects.get(objectName);
     if (!meta) {
-      throw new Error(`Object not found: ${objectName}`);
+      const err = new Error(`Object not found: ${objectName}`);
+      err.status = 404;
+      throw err;
     }
 
     for (const nodeId of meta.replicas) {
-      const filePath = path.join(this.baseDir, nodeId, objectName);
+      const filePath = this.getReplicaPath(nodeId, objectName);
       if (fs.existsSync(filePath)) {
         try {
           fs.unlinkSync(filePath);
@@ -286,17 +374,23 @@ class StorageNodeService {
     activityService.recordActivity({
       type: 'object deleted',
       status: 'ok',
-      message: `${objectName} removed from cluster`
+      message: `${objectName} removed from cluster`,
+      actorId: actor?.id || null,
+      actorName: actor?.fullName || null,
+      actorRole: actor?.role || null
     });
 
     return { success: true, name: objectName };
   }
 
-  listObjects() {
+  listObjects({ approvedOnly = false } = {}) {
     this.initialize();
-    return Array.from(this.objects.values()).map(meta => {
-      // Check replica availability
-      const onlineReplicas = meta.replicas.filter(nodeId => {
+    const items = [];
+    for (const meta of this.objects.values()) {
+      const approvalStatus = meta.approvalStatus || 'approved';
+      if (approvedOnly && approvalStatus !== 'approved') continue;
+
+      const onlineReplicas = (meta.replicas || []).filter(nodeId => {
         const node = this.getNode(nodeId);
         return node && node.status === 'healthy';
       });
@@ -304,33 +398,37 @@ class StorageNodeService {
       let status = 'available';
       if (onlineReplicas.length === 0) {
         status = 'offline';
-      } else if (onlineReplicas.length < meta.requiredReplicas) {
+      } else if (onlineReplicas.length < (meta.requiredReplicas || this.replicationFactor)) {
         status = 'degraded';
       }
 
-      return {
+      items.push({
         ...meta,
+        approvalStatus,
         onlineReplicasCount: onlineReplicas.length,
         status
-      };
-    });
+      });
+    }
+
+    return items.sort((a, b) => Date.parse(b.lastModified) - Date.parse(a.lastModified));
   }
 
-  corruptReplica(objectName, targetNodeId = null) {
+  corruptReplica(objectName, targetNodeId = null, actor = null) {
     this.initialize();
     const meta = this.objects.get(objectName);
     if (!meta) {
-      throw new Error(`Object not found: ${objectName}`);
+      const err = new Error(`Object not found: ${objectName}`);
+      err.status = 404;
+      throw err;
     }
 
     const nodeId = targetNodeId || meta.replicas[0];
-    const filePath = path.join(this.baseDir, nodeId, objectName);
+    const filePath = this.getReplicaPath(nodeId, objectName);
 
     if (!fs.existsSync(filePath)) {
       throw new Error(`Replica does not exist on node ${nodeId}`);
     }
 
-    // Overwrite the first few bytes with corrupted data
     const content = fs.readFileSync(filePath);
     const corrupted = Buffer.from(content);
     if (corrupted.length > 0) {
@@ -341,7 +439,10 @@ class StorageNodeService {
     activityService.recordActivity({
       type: 'corruption test',
       status: 'warning',
-      message: `Injected test corruption into "${objectName}" on ${nodeId}`
+      message: `Injected test corruption into "${objectName}" on ${nodeId}`,
+      actorId: actor?.id || null,
+      actorName: actor?.fullName || null,
+      actorRole: actor?.role || null
     });
 
     return {
@@ -352,24 +453,24 @@ class StorageNodeService {
     };
   }
 
-  repairCluster() {
+  repairCluster(actor = null) {
     this.initialize();
     const healthyNodes = this.getHealthyNodes();
+    const requiredReplicas = this.getEffectiveReplicationFactor();
     let repairedReplicas = 0;
     let healedObjects = 0;
 
     for (const meta of this.objects.values()) {
       let objectNeedsRepair = false;
 
-      // 1. Find a healthy, verified copy of the file
       let validBuffer = null;
       for (const nodeId of meta.replicas) {
         const node = this.getNode(nodeId);
         if (node && node.status === 'healthy') {
-          const filePath = path.join(this.baseDir, nodeId, meta.name);
+          const filePath = this.getReplicaPath(nodeId, meta.name);
           if (fs.existsSync(filePath)) {
             const buf = fs.readFileSync(filePath);
-            const currentHash = createHash('sha256').update(buf).digest('hex');
+            const currentHash = crypto.createHash('sha256').update(buf).digest('hex');
             if (currentHash === meta.sha256) {
               validBuffer = buf;
               break;
@@ -378,35 +479,35 @@ class StorageNodeService {
         }
       }
 
-      if (!validBuffer) {
-        // Can't repair if no valid copy exists
-        continue;
-      }
+      if (!validBuffer) continue;
 
-      // 2. Fix corrupted copies on healthy nodes
       for (const nodeId of meta.replicas) {
         const node = this.getNode(nodeId);
         if (node && node.status === 'healthy') {
-          const filePath = path.join(this.baseDir, nodeId, meta.name);
+          const filePath = this.getReplicaPath(nodeId, meta.name);
           if (fs.existsSync(filePath)) {
             const buf = fs.readFileSync(filePath);
-            const currentHash = createHash('sha256').update(buf).digest('hex');
+            const currentHash = crypto.createHash('sha256').update(buf).digest('hex');
             if (currentHash !== meta.sha256) {
               fs.writeFileSync(filePath, validBuffer);
               repairedReplicas++;
               objectNeedsRepair = true;
             }
+          } else {
+            fs.writeFileSync(filePath, validBuffer);
+            repairedReplicas++;
+            objectNeedsRepair = true;
           }
         }
       }
 
-      // 3. Add missing replicas on healthy nodes that don't have one
       const nodesWithReplica = new Set(meta.replicas);
       const nodesNeedingReplica = healthyNodes.filter(n => !nodesWithReplica.has(n.id));
+      const targetReplicas = meta.requiredReplicas || requiredReplicas;
 
-      while (meta.replicas.length < this.replicationFactor && nodesNeedingReplica.length > 0) {
+      while (meta.replicas.length < targetReplicas && nodesNeedingReplica.length > 0) {
         const targetNode = nodesNeedingReplica.shift();
-        const filePath = path.join(this.baseDir, targetNode.id, meta.name);
+        const filePath = this.getReplicaPath(targetNode.id, meta.name);
         fs.writeFileSync(filePath, validBuffer);
         meta.replicas.push(targetNode.id);
         repairedReplicas++;
@@ -421,23 +522,30 @@ class StorageNodeService {
     this.saveMetadata();
     this.recalculateNodeUsage();
 
+    const message = repairedReplicas > 0
+      ? `Healed ${repairedReplicas} replica(s) across ${healedObjects} object(s)`
+      : 'Cluster is healthy — no repairs needed';
+
     activityService.recordActivity({
       type: 'cluster repair',
       status: repairedReplicas > 0 ? 'ok' : 'info',
       message: repairedReplicas > 0
         ? `Auto-healed ${repairedReplicas} replicas across ${healedObjects} objects`
-        : 'All replicas verified healthy — no repairs needed'
+        : 'All replicas verified healthy — no repairs needed',
+      actorId: actor?.id || null,
+      actorName: actor?.fullName || null,
+      actorRole: actor?.role || null
     });
 
     return {
       success: true,
       repairedReplicas,
       healedObjects,
-      message: repairedReplicas > 0
-        ? `Healed ${repairedReplicas} replica(s) across ${healedObjects} object(s)`
-        : 'Cluster is healthy — no repairs needed'
+      message,
+      summary: message
     };
   }
 }
 
 module.exports = new StorageNodeService();
+module.exports.sanitizeFileName = sanitizeFileName;
