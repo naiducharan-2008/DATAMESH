@@ -59,8 +59,11 @@ router.get('/uploads/:id', (req, res, next) => {
     if (!request) {
       return res.status(404).json({ error: 'Upload request not found.' });
     }
-    if (req.user.role !== 'admin' && request.uploaderId !== req.user.id) {
+    if (!authService.isAdministrator(req.user) && request.uploaderId !== req.user.id) {
       return res.status(403).json({ error: 'Forbidden: you can only view your own upload requests.' });
+    }
+    if (authService.isAdministrator(req.user) && !authService.hasPermission(req.user, 'manage_users') && request.uploaderId !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden: manage users permission required.' });
     }
     res.json({ upload: request });
   } catch (err) {

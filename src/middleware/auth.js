@@ -71,8 +71,28 @@ function requireAuth(req, res, next) {
 
 function requireAdmin(req, res, next) {
   requireAuth(req, res, () => {
-    if (req.user.role !== 'admin') {
+    if (!authService.isAdministrator(req.user)) {
       return res.status(403).json({ error: 'Forbidden: Administrator access required.' });
+    }
+    return next();
+  });
+}
+
+function requirePermission(permission) {
+  return (req, res, next) => {
+    requireAdmin(req, res, () => {
+      if (!authService.hasPermission(req.user, permission)) {
+        return res.status(403).json({ error: `Forbidden: ${permission.replaceAll('_', ' ')} permission required.` });
+      }
+      return next();
+    });
+  };
+}
+
+function requirePrimarySuperAdmin(req, res, next) {
+  requireAuth(req, res, () => {
+    if (!authService.isPrimarySuperAdmin(req.user)) {
+      return res.status(403).json({ error: 'Forbidden: Primary Super Admin access required.' });
     }
     return next();
   });
@@ -84,5 +104,7 @@ module.exports = {
   setSessionCookie,
   clearSessionCookie,
   requireAuth,
-  requireAdmin
+  requireAdmin,
+  requirePermission,
+  requirePrimarySuperAdmin
 };

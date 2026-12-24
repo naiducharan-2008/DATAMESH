@@ -3,9 +3,9 @@ const router = express.Router();
 const storageNodeService = require('../services/storage-node.service');
 const dashboardService = require('../services/dashboard.service');
 const websocketService = require('../services/websocket.service');
-const { requireAdmin } = require('../middleware/auth');
+const { requirePermission } = require('../middleware/auth');
 
-router.use(requireAdmin);
+router.use(requirePermission('manage_storage'));
 
 router.get('/', (req, res) => {
   const nodes = storageNodeService.getAllNodes();
@@ -31,7 +31,7 @@ router.post('/:id/toggle', async (req, res, next) => {
 
 router.post('/repair', async (req, res, next) => {
   try {
-    const result = storageNodeService.repairCluster(req.user);
+    const result = await storageNodeService.repairCluster(req.user);
 
     dashboardService.getDashboard().then(data => {
       websocketService.broadcast('dashboard.updated', data);

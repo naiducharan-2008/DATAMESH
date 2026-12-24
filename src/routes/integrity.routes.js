@@ -3,9 +3,9 @@ const router = express.Router();
 const integrityService = require('../services/integrity.service');
 const websocketService = require('../services/websocket.service');
 const dashboardService = require('../services/dashboard.service');
-const { requireAdmin } = require('../middleware/auth');
+const { requirePermission } = require('../middleware/auth');
 
-router.use(requireAdmin);
+router.use(requirePermission('manage_storage'));
 
 router.post('/verify', async (req, res, next) => {
   try {

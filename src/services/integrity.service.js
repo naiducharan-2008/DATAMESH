@@ -52,6 +52,70 @@ class IntegrityService {
     }
 
     for (const object of objects) {
+      if (storageNodeService.isObjectStorageEnabled()) {
+        result.checked++;
+        try {
+          const { buffer } = await storageNodeService.retrieveDurableObject(object.name);
+          const computedHash = createHash('sha256').update(buffer).digest('hex');
+          const replicaReports = [{
+            nodeId: 's3-object-storage',
+            status: computedHash === object.sha256 ? 'verified' : 'corrupted',
+            ...(computedHash === object.sha256
+              ? { hash: computedHash }
+              : { expected: object.sha256, actual: computedHash })
+          }];
+          let objectCorrupted = computedHash !== object.sha256;
+          for (const nodeId of object.replicas || []) {
+            const node = storageNodeService.getNode(nodeId);
+            if (!node || node.status !== 'healthy') {
+              replicaReports.push({ nodeId, status: 'node-offline' });
+              continue;
+            }
+            const filePath = storageNodeService.getReplicaPath(nodeId, object.name);
+            if (!fs.existsSync(filePath)) {
+              replicaReports.push({ nodeId, status: 'missing-s3-backed' });
+              continue;
+            }
+            const replicaBuffer = fs.readFileSync(filePath);
+            const replicaHash = createHash('sha256').update(replicaBuffer).digest('hex');
+            if (replicaHash === object.sha256) {
+              replicaReports.push({ nodeId, status: 'verified', hash: replicaHash });
+            } else {
+              objectCorrupted = true;
+              replicaReports.push({
+                nodeId,
+                status: 'corrupted',
+                expected: object.sha256,
+                actual: replicaHash
+              });
+            }
+          }
+          if (objectCorrupted) {
+            result.failed++;
+            result.details.push({
+              name: object.name,
+              status: 'mismatch',
+              replicas: replicaReports
+            });
+          } else {
+            result.passed++;
+            result.details.push({
+              name: object.name,
+              status: 'verified',
+              replicas: replicaReports
+            });
+          }
+        } catch (err) {
+          result.failed++;
+          result.details.push({
+            name: object.name,
+            status: 'unavailable',
+            replicas: [{ nodeId: 's3-object-storage', status: 'read-error', message: err.message }]
+          });
+        }
+        continue;
+      }
+
       let objectCorrupted = false;
       const replicaReports = [];
 
@@ -133,7 +197,7 @@ class IntegrityService {
   }
 
   async autoRepair(actor = null) {
-    const repairResult = storageNodeService.repairCluster(actor);
+    const repairResult = await storageNodeService.repairCluster(actor);
     await this.verify(true, actor);
     return repairResult;
   }

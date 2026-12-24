@@ -2,11 +2,44 @@ console.log('DATA MESH frontend loaded');
 
 const configuredApiBase = document.querySelector('meta[name="api-base-url"]')?.content.trim();
 const API_BASE = location.hostname.endsWith('github.io') ? (configuredApiBase || '/api') : '/api';
-const TOKEN_KEY = 'datamesh_auth_token';
+const ADMIN_VIEW_PERMISSIONS = {
+  overview: 'view_dashboard',
+  'user-management': 'manage_users',
+  'registered-users': 'manage_users',
+  'login-activity': 'view_activity',
+  'upload-requests': 'manage_uploads',
+  'pending-approvals': 'manage_uploads',
+  'approved-files': 'manage_uploads',
+  'declined-files': 'manage_uploads',
+  'all-files': 'manage_storage',
+  'storage-nodes': 'manage_storage',
+  'storage-management': 'manage_storage',
+  notifications: 'view_dashboard',
+  'activity-history': 'view_activity',
+  settings: 'manage_settings',
+  'administrator-management': 'manage_administrators'
+};
+const ADMIN_PERMISSION_LABELS = {
+  view_dashboard: 'View administrator dashboard',
+  manage_users: 'Manage registered users',
+  manage_uploads: 'Manage upload approvals and files',
+  manage_storage: 'Manage storage and infrastructure',
+  view_activity: 'View activity and security logs',
+  manage_settings: 'Manage website settings',
+  manage_administrators: 'Manage administrators in your hierarchy'
+};
+
+function isAdministrator(user = state.user) {
+  return user?.role === 'admin' || user?.role === 'super_admin';
+}
+
+function hasAdminPermission(permission, user = state.user) {
+  return user?.isPrimarySuperAdmin === true || (user?.role === 'admin' && user.permissions?.includes(permission));
+}
 
 const state = {
-  token: localStorage.getItem(TOKEN_KEY) || null,
   user: null,
+  adminInviteToken: null,
   activeView: 'overview',
   fileViewMode: 'grid', // 'grid' | 'list'
   userDashboard: null,
@@ -14,6 +47,9 @@ const state = {
   sharedFiles: [],
   userNotifications: [],
   adminDashboard: null,
+  administrators: [],
+  adminInvitations: [],
+  adminInviteLink: '',
   adminUsers: [],
   adminLoginActivity: [],
   adminRequests: [],
@@ -110,22 +146,10 @@ function showToast(message, type = 'success') {
 // =========================================================================
 // API & SESSION HELPERS
 // =========================================================================
-function setToken(token) {
-  state.token = token || null;
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
-  }
-}
-
 async function apiRequest(endpoint, options = {}) {
   const headers = new Headers(options.headers || {});
   if (!(options.body instanceof FormData) && !headers.has('Content-Type') && options.body !== undefined) {
     headers.set('Content-Type', 'application/json');
-  }
-  if (state.token) {
-    headers.set('Authorization', `Bearer ${state.token}`);
   }
 
   const response = await fetch(`${API_BASE}${endpoint}`, {
@@ -148,11 +172,8 @@ async function apiRequest(endpoint, options = {}) {
 }
 
 async function fetchAuthenticatedBlob(endpoint) {
-  const headers = new Headers();
-  if (state.token) headers.set('Authorization', `Bearer ${state.token}`);
   const response = await fetch(`${API_BASE}${endpoint}`, {
     method: 'GET',
-    headers,
     credentials: 'include'
   });
   if (!response.ok) {
@@ -188,9 +209,6 @@ function uploadFileWithProgress(file, onProgress) {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE}/objects/upload`, true);
     xhr.withCredentials = true;
-    if (state.token) {
-      xhr.setRequestHeader('Authorization', `Bearer ${state.token}`);
-    }
 
     xhr.upload.addEventListener('progress', e => {
       if (e.lengthComputable && typeof onProgress === 'function') {
@@ -527,6 +545,8 @@ const authAlert = document.getElementById('auth-alert');
 const loginForm = document.getElementById('login-form');
 const registerForm = document.getElementById('register-form');
 const adminLoginForm = document.getElementById('admin-login-form');
+const adminRegisterForm = document.getElementById('admin-register-form');
+const adminInviteForm = document.getElementById('admin-invite-form');
 
 function setAuthAlert(message = '', type = 'error') {
   if (!authAlert) return;
@@ -550,6 +570,8 @@ function switchAuthTab(tabName, alertMessage = '', alertType = 'error') {
   loginForm.hidden = tabName !== 'login';
   registerForm.hidden = tabName !== 'register';
   adminLoginForm.hidden = tabName !== 'admin';
+  adminRegisterForm.hidden = tabName !== 'admin-register';
+  adminInviteForm.hidden = tabName !== 'invite';
   setAuthAlert(alertMessage, alertType);
 }
 
@@ -561,10 +583,11 @@ function showAuthScreen(tab = 'login', message = '', type = 'error') {
 }
 
 function clearSession() {
-  setToken(null);
   state.user = null;
   state.userDashboard = null;
   state.adminDashboard = null;
+  state.administrators = [];
+  state.adminInvitations = [];
   state.userUploads = [];
   state.sharedFiles = [];
   state.adminRequests = [];
@@ -613,7 +636,6 @@ loginForm?.addEventListener('submit', async e => {
       method: 'POST',
       body: JSON.stringify({ email, password })
     });
-    setToken(res.token);
     state.user = res.user;
     state.activeView = 'overview';
     loginForm.reset();
@@ -649,18 +671,52 @@ registerForm?.addEventListener('submit', async e => {
   btn.disabled = true;
   btn.textContent = 'Creating account...';
   try {
-    await apiRequest('/auth/register', {
+    const res = await apiRequest('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ fullName, email, password, confirmPassword })
     });
+    state.user = res.user;
+    state.activeView = 'overview';
     registerForm.reset();
-    document.getElementById('login-email').value = email;
-    switchAuthTab('login', 'Account created successfully! Please log in with your email and password.', 'success');
+    showToast(`Welcome to DATA MESH, ${res.user.fullName}!`, 'success');
+    await enterDashboard();
   } catch (err) {
     setAuthAlert(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Create Account';
+  }
+});
+
+adminRegisterForm?.addEventListener('submit', async e => {
+  e.preventDefault();
+  setAuthAlert('');
+  const fullName = document.getElementById('admin-register-name').value.trim();
+  const username = document.getElementById('admin-register-username').value.trim();
+  const email = document.getElementById('admin-register-email').value.trim();
+  const password = document.getElementById('admin-register-password').value;
+  if (!fullName || !username || !email || !password) {
+    return setAuthAlert('All fields are required to request an administrator account.', 'error');
+  }
+  if (password.length < 12) {
+    return setAuthAlert('Administrator passwords must be at least 12 characters long.', 'error');
+  }
+
+  const btn = document.getElementById('admin-register-submit');
+  btn.disabled = true;
+  btn.textContent = 'Submitting request...';
+  try {
+    const result = await apiRequest('/auth/admin/register', {
+      method: 'POST',
+      body: JSON.stringify({ fullName, username, email, password })
+    });
+    adminRegisterForm.reset();
+    switchAuthTab('admin', result.message || 'Administrator request submitted and pending approval.', 'success');
+  } catch (err) {
+    setAuthAlert(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Submit Admin Request';
   }
 });
 
@@ -681,7 +737,6 @@ adminLoginForm?.addEventListener('submit', async e => {
       method: 'POST',
       body: JSON.stringify({ username, password })
     });
-    setToken(res.token);
     state.user = res.user;
     state.activeView = 'overview';
     adminLoginForm.reset();
@@ -695,10 +750,43 @@ adminLoginForm?.addEventListener('submit', async e => {
   }
 });
 
+adminInviteForm?.addEventListener('submit', async e => {
+  e.preventDefault();
+  setAuthAlert('');
+  const fullName = document.getElementById('admin-invite-name').value.trim();
+  const password = document.getElementById('admin-invite-password').value;
+  const confirmPassword = document.getElementById('admin-invite-confirm').value;
+  if (!state.adminInviteToken) return setAuthAlert('This invitation link is missing or invalid.', 'error');
+  if (password.length < 12) return setAuthAlert('Administrator passwords must be at least 12 characters long.', 'error');
+  if (password !== confirmPassword) return setAuthAlert('Password and confirmation do not match.', 'error');
+
+  const btn = document.getElementById('admin-invite-submit');
+  btn.disabled = true;
+  btn.textContent = 'Activating account...';
+  try {
+    const result = await apiRequest('/auth/admin/invitations/accept', {
+      method: 'POST',
+      body: JSON.stringify({ token: state.adminInviteToken, fullName, password })
+    });
+    state.adminInviteToken = null;
+    history.replaceState(null, '', location.pathname);
+    adminInviteForm.reset();
+    switchAuthTab('admin', result.message || 'Administrator account activated. Sign in to continue.', 'success');
+  } catch (err) {
+    setAuthAlert(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Activate Administrator Account';
+  }
+});
+
 async function handleLogout() {
   try {
     await apiRequest('/auth/logout', { method: 'POST' });
-  } catch {}
+  } catch (err) {
+    showToast(`Could not log out: ${err.message}`, 'error');
+    return;
+  }
   clearSession();
   closeModal();
   closeMobileSidebar();
@@ -727,7 +815,7 @@ function getUserNavItems() {
 function getAdminNavItems() {
   const pending = state.adminDashboard?.summary?.pendingApprovals || 0;
   const unread = state.unreadCount || 0;
-  return [
+  const items = [
     { divider: 'Overview' },
     { id: 'overview', icon: '◫', label: 'Overview' },
     { divider: 'Users' },
@@ -748,26 +836,37 @@ function getAdminNavItems() {
     { id: 'activity-history', icon: '≡', label: 'Activity History' },
     { id: 'settings', icon: '⚙', label: 'Settings' }
   ];
+  if (hasAdminPermission('manage_administrators')) {
+    items.splice(items.length - 1, 0, { divider: 'Administration' });
+    items.splice(items.length - 1, 0, { id: 'administrator-management', icon: '🛡', label: 'Manage Administrators' });
+  }
+  return items.filter(item => item.divider || hasAdminPermission(ADMIN_VIEW_PERMISSIONS[item.id]));
 }
 
 function renderSidebar() {
   const nav = document.getElementById('sidebar-nav');
-  const isAdmin = state.user?.role === 'admin';
+  const isAdmin = isAdministrator();
   const items = isAdmin ? getAdminNavItems() : getUserNavItems();
 
-  document.getElementById('sidebar-role-label').textContent = isAdmin ? 'ADMIN CONTROL PANEL' : 'USER WORKSPACE';
+  document.getElementById('sidebar-role-label').textContent = isAdmin ? (state.user.role === 'super_admin' ? 'SUPER ADMIN CONTROL' : 'ADMIN CONTROL PANEL') : 'USER WORKSPACE';
   document.getElementById('sidebar-note-title').textContent = isAdmin ? 'Administrator Control' : 'Private Upload System';
   document.getElementById('sidebar-note-copy').textContent = isAdmin
-    ? 'Full access to user records, upload approvals, nodes, and destructive actions.'
+    ? state.user.role === 'super_admin'
+      ? 'Super Admin access to platform controls and administrator accounts.'
+      : 'Administrator access is limited to the permissions assigned to this account.'
     : 'Uploads stay private until approved by the administrator.';
 
   const initials = getInitials(state.user?.fullName);
   document.getElementById('sidebar-avatar').textContent = initials;
   document.getElementById('topbar-avatar').textContent = initials;
   document.getElementById('sidebar-user-name').textContent = state.user?.fullName || 'User';
-  document.getElementById('sidebar-user-role').textContent = isAdmin ? 'Administrator' : 'Regular User';
+  document.getElementById('sidebar-user-role').textContent = isAdmin
+    ? state.user.role === 'super_admin' ? 'Super Administrator' : 'Administrator'
+    : 'Regular User';
   document.getElementById('breadcrumb-root').textContent = isAdmin ? 'Admin Console' : 'Workspace';
-  document.getElementById('quick-repair-btn').hidden = !isAdmin;
+  document.getElementById('quick-repair-btn').hidden = !hasAdminPermission('manage_storage');
+  const notificationWrapper = document.querySelector('.notif-wrapper');
+  if (notificationWrapper) notificationWrapper.hidden = isAdmin && !hasAdminPermission('view_dashboard');
 
   const badge = document.getElementById('notif-badge');
   if (state.unreadCount > 0) {
@@ -814,7 +913,7 @@ function updateTopbarStatus() {
   const footerStatus = document.getElementById('footer-status');
   if (!statusBadge) return;
 
-  if (state.user?.role === 'admin' && state.adminDashboard) {
+  if (isAdministrator() && state.adminDashboard) {
     const nodes = state.adminDashboard.nodes || [];
     const healthy = nodes.filter(n => n.status === 'healthy').length;
     const total = nodes.length || 4;
@@ -824,7 +923,7 @@ function updateTopbarStatus() {
     if (footerStatus) footerStatus.innerHTML = `<i style="background:${color};"></i> ${label}`;
   } else {
     statusBadge.innerHTML = `<i aria-hidden="true" style="background:#10b981;"></i> Secure Session`;
-    if (footerStatus) footerStatus.innerHTML = `<i style="background:#10b981;"></i> Authenticated as Regular User`;
+    if (footerStatus) footerStatus.innerHTML = `<i style="background:#10b981;"></i> ${isAdministrator() ? 'Administrator session active' : 'Authenticated as Regular User'}`;
   }
 }
 
@@ -871,7 +970,7 @@ document.getElementById('notif-view-all-btn')?.addEventListener('click', () => {
 });
 
 function renderNotifDropdown() {
-  const list = state.user?.role === 'admin' ? state.adminNotifications : state.userNotifications;
+  const list = isAdministrator() ? state.adminNotifications : state.userNotifications;
   const recent = (list || []).slice(0, 6);
   if (!recent.length) {
     notifDropdownList.innerHTML = `<div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;">No notifications yet.</div>`;
@@ -879,7 +978,7 @@ function renderNotifDropdown() {
   }
 
   notifDropdownList.innerHTML = recent.map(n => {
-    const req = state.user?.role === 'admin' && n.relatedRequestId
+    const req = isAdministrator() && n.relatedRequestId
       ? state.adminRequests.find(r => r.id === n.relatedRequestId)
       : null;
     return `
@@ -916,21 +1015,24 @@ function renderNotifDropdown() {
 // =========================================================================
 async function refreshCurrentRoleData() {
   if (!state.user) return;
-  if (state.user.role === 'admin') {
-    const [dash, usersRes, loginsRes, reqRes, notifRes] = await Promise.all([
-      apiRequest('/dashboard'),
-      apiRequest('/admin/users'),
-      apiRequest('/admin/login-activity'),
-      apiRequest('/admin/requests'),
-      apiRequest('/admin/notifications')
+  if (isAdministrator()) {
+    const [dash, usersRes, loginsRes, reqRes, notifRes, adminsRes] = await Promise.all([
+      hasAdminPermission('view_dashboard') ? apiRequest('/dashboard') : null,
+      hasAdminPermission('manage_users') ? apiRequest('/admin/users') : null,
+      hasAdminPermission('view_activity') ? apiRequest('/admin/login-activity') : null,
+      hasAdminPermission('manage_uploads') ? apiRequest('/admin/requests') : null,
+      hasAdminPermission('view_dashboard') ? apiRequest('/admin/notifications') : null,
+      hasAdminPermission('manage_administrators') ? apiRequest('/admin/administrators') : null
     ]);
-    state.adminDashboard = dash;
-    state.adminSettings = dash.settings;
-    state.adminUsers = usersRes.users || [];
-    state.adminLoginActivity = loginsRes.records || [];
-    state.adminRequests = reqRes.requests || [];
-    state.adminNotifications = notifRes.notifications || [];
-    state.unreadCount = notifRes.unreadCount || 0;
+    state.adminDashboard = dash || null;
+    state.adminSettings = dash?.settings || state.adminSettings;
+    state.adminUsers = usersRes?.users || [];
+    state.adminLoginActivity = loginsRes?.records || [];
+    state.adminRequests = reqRes?.requests || [];
+    state.adminNotifications = notifRes?.notifications || [];
+    state.administrators = adminsRes?.administrators || [];
+    state.adminInvitations = adminsRes?.invitations || [];
+    state.unreadCount = notifRes?.unreadCount || 0;
   } else {
     const [dash, uploadsRes, sharedRes, notifRes] = await Promise.all([
       apiRequest('/user/dashboard'),
@@ -953,19 +1055,18 @@ function connectWebSocket() {
     try { state.socket.close(); } catch {}
     state.socket = null;
   }
-  if (typeof WebSocket === 'undefined' || !state.token) return;
+  if (typeof WebSocket === 'undefined' || !state.user) return;
 
   try {
     const wsUrl = new URL('/ws', new URL(API_BASE, location.href));
     wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-    wsUrl.searchParams.set('token', state.token);
     const socket = new WebSocket(wsUrl.href);
     state.socket = socket;
 
     socket.addEventListener('message', async event => {
       try {
         const msg = JSON.parse(event.data);
-        if (msg.type === 'dashboard.updated' && state.user?.role === 'admin') {
+        if (msg.type === 'dashboard.updated' && isAdministrator()) {
           await refreshCurrentRoleData();
           if (!isUserTypingInDashboard()) renderCurrentView();
         } else if (msg.type === 'user.refresh' && state.user?.role === 'user') {
@@ -1031,7 +1132,14 @@ function renderCurrentView() {
   const breadcrumb = document.getElementById('breadcrumb-current');
   if (!main || !state.user) return;
 
-  if (state.user.role === 'admin') {
+  if (isAdministrator()) {
+    const requiredPermission = ADMIN_VIEW_PERMISSIONS[state.activeView];
+    if (requiredPermission && !hasAdminPermission(requiredPermission)) {
+      state.activeView = 'overview';
+    }
+    if (state.activeView === 'administrator-management' && !hasAdminPermission('manage_administrators')) {
+      state.activeView = 'overview';
+    }
     const labelMap = {
       'overview': 'Overview',
       'user-management': 'User Management',
@@ -1046,7 +1154,8 @@ function renderCurrentView() {
       'storage-management': 'Storage Management',
       'notifications': 'Notifications',
       'activity-history': 'Activity History',
-      'settings': 'Settings'
+      'settings': 'Settings',
+      'administrator-management': 'Manage Administrators'
     };
     breadcrumb.textContent = labelMap[state.activeView] || 'Overview';
     renderAdminView(main, state.activeView);
@@ -1526,7 +1635,7 @@ function renderUserProfile(main) {
 // SHARED NOTIFICATIONS VIEW (User & Admin)
 // =========================================================================
 function renderNotificationsView(main) {
-  const isAdmin = state.user?.role === 'admin';
+  const isAdmin = isAdministrator();
   const rawList = isAdmin ? state.adminNotifications : state.userNotifications;
   const list = state.filters.notifUnreadOnly ? rawList.filter(n => !n.isRead) : rawList;
 
@@ -1630,6 +1739,8 @@ function renderNotificationsView(main) {
 // =========================================================================
 function renderAdminView(main, view) {
   switch (view) {
+    case 'administrator-management':
+      return renderAdministratorManagement(main);
     case 'user-management':
     case 'registered-users':
       return renderAdminUsersView(main, view === 'registered-users' ? 'Registered Users' : 'User Management');
@@ -1658,6 +1769,297 @@ function renderAdminView(main, view) {
     default:
       return renderAdminOverview(main);
   }
+}
+
+function renderAdministratorManagement(main) {
+  const defaultPermissions = Object.keys(ADMIN_PERMISSION_LABELS).filter(permission =>
+    hasAdminPermission(permission) && ['view_dashboard', 'manage_uploads', 'manage_administrators'].includes(permission)
+  );
+  const permissionsMarkup = Object.entries(ADMIN_PERMISSION_LABELS).map(([key, label]) => `
+    <label class="field" style="display:flex;align-items:center;gap:8px;margin:6px 0;">
+      <input type="checkbox" name="invite-admin-permission" value="${key}" ${defaultPermissions.includes(key) ? 'checked' : ''}>
+      <span>${label}</span>
+    </label>
+  `).join('');
+  const createPermissionsMarkup = Object.entries(ADMIN_PERMISSION_LABELS).map(([key, label]) => `
+    <label class="field" style="display:flex;align-items:center;gap:8px;margin:6px 0;">
+      <input type="checkbox" name="create-admin-permission" value="${key}" ${defaultPermissions.includes(key) ? 'checked' : ''}>
+      <span>${label}</span>
+    </label>
+  `).join('');
+  const admins = state.administrators || [];
+  const invitations = state.adminInvitations || [];
+
+  main.innerHTML = `
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">ADMINISTRATION HIERARCHY</p>
+        <h1>Manage Administrators</h1>
+        <p>Create administrators, manage the accounts below you, and review their access history. Founder Admin credentials cannot be changed here.</p>
+      </div>
+    </div>
+
+    <section class="panel dash-card">
+      <div class="dash-card-header"><h3>Add Administrator</h3></div>
+      <p class="muted-copy">New administrators are permanently linked beneath your account. Passwords are stored only as secure hashes.</p>
+      <form id="administrator-create-form" class="form-grid" autocomplete="off">
+        <label class="field"><span>Full name</span><input id="new-admin-full-name" maxlength="100" required autocomplete="name"></label>
+        <label class="field"><span>Username</span><input id="new-admin-username" minlength="3" maxlength="100" required autocomplete="username"></label>
+        <label class="field"><span>Email address</span><input id="new-admin-email" type="email" required autocomplete="email"></label>
+        <label class="field"><span>Initial password (12 characters minimum)</span><input id="new-admin-password" type="password" minlength="12" required autocomplete="new-password"></label>
+        <div class="field"><span>Administrator permissions</span>${createPermissionsMarkup}</div>
+        <button type="submit" class="button button-primary">Add Administrator</button>
+      </form>
+    </section>
+
+    <section class="panel dash-card">
+      <div class="dash-card-header"><h3>Invite an Administrator</h3></div>
+      <p class="muted-copy">Invitations expire after 24 hours and can be used once. No email sender is configured; copy the generated link and send it to the invited email address.</p>
+      <form id="admin-invite-create-form" class="form-grid">
+        <label class="field"><span>Full name (optional)</span><input id="admin-invite-full-name" maxlength="100" autocomplete="name"></label>
+        <label class="field"><span>Email address</span><input id="admin-invite-email" type="email" required autocomplete="email"></label>
+        <div class="field"><span>Role</span><strong>Administrator</strong></div>
+        <div class="field"><span>Administrator permissions</span>${permissionsMarkup}</div>
+        <button type="submit" class="button button-primary">Create One-Time Invitation</button>
+      </form>
+      ${state.adminInviteLink ? `
+        <div class="field" style="margin-top:16px;">
+          <span>Copy this invitation link now; it is not stored for later retrieval.</span>
+          <div class="view-toolbar">
+            <input id="admin-invite-link" readonly value="${escapeHtml(state.adminInviteLink)}">
+            <button type="button" class="button button-secondary" id="copy-admin-invite-link">Copy Link</button>
+          </div>
+        </div>
+      ` : ''}
+    </section>
+
+    <section class="panel dash-card">
+      <div class="dash-card-header"><h3>Administrator Accounts</h3><span class="state-tag state-real">${admins.length} ACCOUNT(S)</span></div>
+      ${admins.length ? admins.map(admin => `
+        <article class="panel dash-card" style="margin-top:12px;">
+          <div class="dash-card-header">
+            <div><h3>${escapeHtml(admin.fullName)}</h3><p>${escapeHtml(admin.email || admin.username)}</p></div>
+            <span class="approval-badge ${admin.status === 'active' ? 'active' : admin.status === 'pending' ? 'pending' : 'suspended'}">${admin.isPrimarySuperAdmin ? 'FOUNDER ADMIN' : escapeHtml(admin.status === 'pending' ? 'PENDING APPROVAL' : admin.status.toUpperCase())}</span>
+          </div>
+          <div class="detail-kv-grid">
+            <div class="detail-kv"><span>Role</span><strong>${escapeHtml(admin.role.replace('_', ' ').toUpperCase())}</strong></div>
+            <div class="detail-kv"><span>Username</span><strong>${escapeHtml(admin.username || '')}</strong></div>
+            <div class="detail-kv"><span>Created by</span><strong>${escapeHtml(admin.createdByName || 'Unknown')}</strong></div>
+            <div class="detail-kv"><span>Managed by</span><strong>${escapeHtml(admin.parentAdminName || '—')}</strong></div>
+            <div class="detail-kv"><span>Registered</span><strong>${formatDateTime(admin.createdAt)}</strong></div>
+            <div class="detail-kv"><span>Last login</span><strong>${formatDateTime(admin.lastLoginAt)}</strong></div>
+          </div>
+          ${admin.isPrimarySuperAdmin ? '' : `
+            <details style="margin-top:14px;">
+              <summary style="cursor:pointer;font-weight:700;">Edit administrator access</summary>
+              <div class="form-grid" style="margin-top:12px;">
+                <label class="field"><span>Full name</span><input data-admin-full-name="${escapeHtml(admin.id)}" value="${escapeHtml(admin.fullName)}" maxlength="100" ${admin.status === 'removed' ? 'disabled' : ''}></label>
+                <label class="field"><span>Username</span><input data-admin-username="${escapeHtml(admin.id)}" value="${escapeHtml(admin.username || '')}" minlength="3" maxlength="100" ${admin.status === 'removed' ? 'disabled' : ''}></label>
+                <label class="field"><span>Email address</span><input data-admin-email="${escapeHtml(admin.id)}" type="email" value="${escapeHtml(admin.email || '')}" ${admin.status === 'removed' ? 'disabled' : ''}></label>
+                <label class="field"><span>Reset password (leave blank to keep current)</span><input data-admin-password="${escapeHtml(admin.id)}" type="password" minlength="12" autocomplete="new-password" ${admin.status === 'removed' ? 'disabled' : ''}></label>
+              </div>
+              <div class="view-toolbar" style="margin-top:12px;">
+                <label class="field"><span>Status</span>
+                  <select class="select-control" data-admin-status="${escapeHtml(admin.id)}" ${admin.status === 'removed' ? 'disabled' : ''}>
+                    ${admin.status === 'pending' ? '<option value="pending">Pending approval</option>' : ''}
+                    <option value="active" ${admin.status === 'active' || admin.status === 'pending' ? 'selected' : ''}>Active</option>
+                    <option value="suspended" ${admin.status === 'suspended' ? 'selected' : ''}>Suspended</option>
+                  </select>
+                </label>
+              </div>
+              <div class="form-grid">
+                ${Object.entries(ADMIN_PERMISSION_LABELS).map(([key, label]) => `
+                  <label class="field" style="display:flex;align-items:center;gap:8px;margin:4px 0;">
+                    <input type="checkbox" data-admin-permission="${escapeHtml(admin.id)}" value="${key}"
+                      ${admin.permissions?.includes(key) ? 'checked' : ''}
+                      ${admin.status === 'removed' ? 'disabled' : ''}>
+                    <span>${label}</span>
+                  </label>
+                `).join('')}
+              </div>
+              <div class="dash-card-header">
+                ${admin.status === 'removed' ? '<span>This account has been removed.</span>' : `<button type="button" class="button button-primary btn-sm" data-save-admin="${escapeHtml(admin.id)}">${admin.status === 'pending' ? 'Approve Administrator' : 'Save Changes'}</button>`}
+                ${admin.status === 'removed' ? '' : `<button type="button" class="button button-danger btn-sm" data-remove-admin="${escapeHtml(admin.id)}">Remove Administrator</button>`}
+              </div>
+            </details>
+          `}
+          <details style="margin-top:12px;">
+            <summary style="cursor:pointer;font-weight:700;">View login history (${admin.loginHistory?.length || 0})</summary>
+            ${admin.loginHistory?.length ? `<div class="table-scroll"><table class="modern-table"><thead><tr><th>Event</th><th>Time</th><th>IP address</th></tr></thead><tbody>
+              ${admin.loginHistory.map(entry => `<tr><td>${escapeHtml(entry.eventType)}</td><td>${formatDateTime(entry.createdAt)}</td><td>${escapeHtml(entry.ip || 'unknown')}</td></tr>`).join('')}
+            </tbody></table></div>` : '<p class="muted-copy">No login activity recorded.</p>'}
+          </details>
+        </article>
+      `).join('') : `<div class="empty-state"><strong>No administrators found</strong></div>`}
+    </section>
+
+    <section class="panel dash-card">
+      <div class="dash-card-header"><h3>Pending Invitations</h3></div>
+      ${invitations.length ? `
+        <div class="table-scroll"><table class="modern-table">
+          <thead><tr><th>Email</th><th>Role</th><th>Expires</th><th>Action</th></tr></thead>
+          <tbody>${invitations.map(invite => `
+            <tr>
+              <td>${escapeHtml(invite.email)}</td>
+              <td>${escapeHtml(invite.role.replace('_', ' ').toUpperCase())}</td>
+              <td>${formatDateTime(invite.expiresAt)}</td>
+              <td><button type="button" class="button button-danger btn-sm" data-revoke-invite="${escapeHtml(invite.id)}">Revoke</button></td>
+            </tr>
+          `).join('')}</tbody>
+        </table></div>
+      ` : `<div class="empty-state"><strong>No pending invitations</strong></div>`}
+    </section>
+
+    ${state.user.isPrimarySuperAdmin ? `<section class="panel dash-card">
+      <div class="dash-card-header"><h3>Change Primary Super Admin Credentials</h3></div>
+      <p class="muted-copy">This changes only the fields you fill in. Your current password is required, and all existing Super Admin sessions will be revoked.</p>
+      <form id="primary-credentials-form" class="form-grid" autocomplete="off">
+        <label class="field"><span>Current password</span><input id="primary-current-password" type="password" required autocomplete="current-password"></label>
+        <label class="field"><span>New username (leave blank to keep current)</span><input id="primary-new-username" autocomplete="username"></label>
+        <label class="field"><span>New password (leave blank to keep current)</span><input id="primary-new-password" type="password" minlength="12" autocomplete="new-password"></label>
+        <button type="submit" class="button button-warning">Update Credentials</button>
+      </form>
+    </section>` : ''}
+  `;
+
+  document.getElementById('administrator-create-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const permissions = [...main.querySelectorAll('[name="create-admin-permission"]:checked')].map(input => input.value);
+    try {
+      await apiRequest('/admin/administrators', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: document.getElementById('new-admin-full-name').value.trim(),
+          username: document.getElementById('new-admin-username').value.trim(),
+          email: document.getElementById('new-admin-email').value.trim(),
+          password: document.getElementById('new-admin-password').value,
+          permissions
+        })
+      });
+      showToast('Administrator account created. Share its credentials securely.', 'success');
+      await refreshCurrentRoleData();
+      renderCurrentView();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('admin-invite-create-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const permissions = [...main.querySelectorAll('[name="invite-admin-permission"]:checked')].map(input => input.value);
+    try {
+      const result = await apiRequest('/admin/administrators/invitations', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: document.getElementById('admin-invite-email').value.trim(),
+          fullName: document.getElementById('admin-invite-full-name').value.trim(),
+          role: 'admin',
+          permissions
+        })
+      });
+      const inviteUrl = new URL(location.href);
+      inviteUrl.searchParams.set('adminInvite', result.token);
+      inviteUrl.hash = '';
+      state.adminInviteLink = inviteUrl.toString();
+      showToast('One-time administrator invitation created.', 'success');
+      await refreshCurrentRoleData();
+      renderCurrentView();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('copy-admin-invite-link')?.addEventListener('click', async () => {
+    const input = document.getElementById('admin-invite-link');
+    try {
+      await navigator.clipboard.writeText(input.value);
+      showToast('Invitation link copied. Send it only to the invited administrator.', 'success');
+    } catch {
+      input.focus();
+      input.select();
+      showToast('Copy was blocked; select the link and copy it manually.', 'warning');
+    }
+  });
+
+  main.querySelectorAll('[data-save-admin]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const id = button.dataset.saveAdmin;
+      const permissions = [...main.querySelectorAll(`[data-admin-permission="${CSS.escape(id)}"]:checked`)].map(input => input.value);
+      const status = main.querySelector(`[data-admin-status="${CSS.escape(id)}"]`).value;
+      const password = main.querySelector(`[data-admin-password="${CSS.escape(id)}"]`).value;
+      const body = {
+        fullName: main.querySelector(`[data-admin-full-name="${CSS.escape(id)}"]`).value.trim(),
+        username: main.querySelector(`[data-admin-username="${CSS.escape(id)}"]`).value.trim(),
+        email: main.querySelector(`[data-admin-email="${CSS.escape(id)}"]`).value.trim(),
+        status,
+        permissions
+      };
+      if (password) body.password = password;
+      try {
+        await apiRequest(`/admin/administrators/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body)
+        });
+        showToast('Administrator access updated.', 'success');
+        await refreshCurrentRoleData();
+        renderCurrentView();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  main.querySelectorAll('[data-remove-admin]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const admin = admins.find(item => item.id === button.dataset.removeAdmin);
+      if (!admin || !window.confirm(`Remove ${admin.fullName} (${admin.email})? Their active sessions will be revoked immediately. Any direct reports will be reassigned to the current manager.`)) return;
+      try {
+        await apiRequest(`/admin/administrators/${encodeURIComponent(admin.id)}`, { method: 'DELETE' });
+        showToast('Administrator access removed and sessions revoked.', 'success');
+        await refreshCurrentRoleData();
+        renderCurrentView();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  main.querySelectorAll('[data-revoke-invite]').forEach(button => {
+    button.addEventListener('click', async () => {
+      if (!window.confirm('Revoke this pending administrator invitation?')) return;
+      try {
+        await apiRequest(`/admin/administrators/invitations/${encodeURIComponent(button.dataset.revokeInvite)}`, { method: 'DELETE' });
+        showToast('Administrator invitation revoked.', 'success');
+        await refreshCurrentRoleData();
+        renderCurrentView();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  document.getElementById('primary-credentials-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const username = document.getElementById('primary-new-username').value;
+    const password = document.getElementById('primary-new-password').value;
+    const body = { currentPassword: document.getElementById('primary-current-password').value };
+    if (username) body.username = username;
+    if (password) body.password = password;
+    if (!username && !password) {
+      showToast('Enter a new username, password, or both.', 'error');
+      return;
+    }
+    try {
+      await apiRequest('/admin/administrators/credentials', {
+        method: 'PATCH',
+        body: JSON.stringify(body)
+      });
+      clearSession();
+      showAuthScreen('admin', 'Credentials updated. Sign in again with the updated account.', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
 }
 
 function renderAdminOverview(main) {
@@ -2635,26 +3037,20 @@ document.getElementById('quick-repair-btn')?.addEventListener('click', async e =
 // APP BOOTSTRAP
 // =========================================================================
 async function bootstrap() {
+  state.adminInviteToken = new URLSearchParams(location.search).get('adminInvite');
+  if (state.adminInviteToken) {
+    showAuthScreen('invite');
+    return;
+  }
   try {
-    if (state.token) {
-      const me = await apiRequest('/auth/me');
+    const resp = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+    if (resp.ok) {
+      const me = await resp.json();
       if (me?.user) {
         state.user = me.user;
         state.unreadCount = me.unreadNotifications || 0;
         await enterDashboard();
         return;
-      }
-    } else {
-      // Try HttpOnly session cookie (same-origin)
-      const resp = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
-      if (resp.ok) {
-        const me = await resp.json();
-        if (me?.user) {
-          state.user = me.user;
-          state.unreadCount = me.unreadNotifications || 0;
-          await enterDashboard();
-          return;
-        }
       }
     }
   } catch {

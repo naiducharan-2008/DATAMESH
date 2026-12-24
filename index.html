@@ -159,6 +159,68 @@
             <span>Regular user?</span>
             <button type="button" class="link-btn" data-auth-tab="login">Return to User Login</button>
           </div>
+          <div class="auth-switch-row">
+            <span>Need administrator access?</span>
+            <button type="button" class="link-btn" data-auth-tab="admin-register">Create Admin Account</button>
+          </div>
+        </form>
+
+        <!-- Administrator registration requires Founder Admin approval -->
+        <form id="admin-register-form" class="auth-form" hidden autocomplete="on" novalidate>
+          <div class="auth-form-header">
+            <span class="state-tag state-admin">FOUNDER APPROVAL REQUIRED</span>
+            <h2>Request an Admin Account</h2>
+            <p>Administrator access remains pending until approved by the Founder Admin.</p>
+          </div>
+          <label class="field">
+            <span>Full name</span>
+            <input type="text" id="admin-register-name" required autocomplete="name" maxlength="100">
+          </label>
+          <label class="field">
+            <span>Username</span>
+            <input type="text" id="admin-register-username" required autocomplete="username" minlength="3" maxlength="100">
+          </label>
+          <label class="field">
+            <span>Email address</span>
+            <input type="email" id="admin-register-email" required autocomplete="email">
+          </label>
+          <label class="field">
+            <span>Password (12 characters minimum)</span>
+            <div class="password-input-wrap">
+              <input type="password" id="admin-register-password" required autocomplete="new-password" minlength="12">
+              <button type="button" class="pwd-toggle" data-toggle-pwd="admin-register-password" aria-label="Toggle password visibility">Show</button>
+            </div>
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="admin-register-submit">Submit Admin Request</button>
+          <div class="auth-switch-row">
+            <span>Already registered?</span>
+            <button type="button" class="link-btn" data-auth-tab="admin">Admin Login</button>
+          </div>
+        </form>
+
+        <form id="admin-invite-form" class="auth-form" hidden autocomplete="off" novalidate>
+          <div class="auth-form-header">
+            <span class="state-tag state-admin">ADMINISTRATOR INVITATION</span>
+            <h2>Activate Administrator Account</h2>
+            <p>Set your name and password to accept this one-time administrator invitation.</p>
+          </div>
+          <label class="field">
+            <span>Full name</span>
+            <input type="text" id="admin-invite-name" required autocomplete="name" maxlength="100">
+          </label>
+          <label class="field">
+            <span>Create password (12 characters minimum)</span>
+            <input type="password" id="admin-invite-password" required autocomplete="new-password" minlength="12">
+          </label>
+          <label class="field">
+            <span>Confirm password</span>
+            <input type="password" id="admin-invite-confirm" required autocomplete="new-password" minlength="12">
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="admin-invite-submit">Activate Administrator Account</button>
+          <div class="auth-switch-row">
+            <span>Already activated?</span>
+            <button type="button" class="link-btn" data-auth-tab="admin">Admin Login</button>
+          </div>
         </form>
       </section>
     </div>
@@ -283,6 +345,6 @@
   <!-- Toast notifications -->
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="app.js?v=2.0.0" defer></script>
+  <script src="app.js?v=2.1.0" defer></script>
 </body>
 </html>
