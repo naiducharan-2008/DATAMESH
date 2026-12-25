@@ -16,10 +16,6 @@ const ADMIN_PERMISSIONS = [
 ];
 
 class AuthService {
-  constructor() {
-    this.demoSessions = new Map();
-  }
-
   hashPassword(password) {
     const salt = crypto.randomBytes(16).toString('hex');
     const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
@@ -58,63 +54,24 @@ class AuthService {
     return safe;
   }
 
-  loginDemo({ username, password }) {
-    const enteredUsername = String(username || '');
+  loginDemo({ username, password, ip = null, userAgent = null }) {
+    const enteredUsername = String(username || '').trim();
     const enteredPassword = String(password || '');
-    if (!enteredUsername.trim() || !enteredPassword) {
+    if (!enteredUsername || !enteredPassword) {
       const err = new Error('Enter a username and password to continue.');
       err.status = 400;
       throw err;
     }
 
-    let user;
-    if (enteredUsername === 'admin@123') {
-      if (enteredPassword !== '123@123') {
-        const err = new Error('Invalid administrator password.');
-        err.status = 401;
-        throw err;
-      }
-
-      const existingDemoAdmin = databaseService.getCollection('users')
-        .find(account => account.isPortalAdmin === true);
-      user = {
-        id: existingDemoAdmin?.id || databaseService.generateId('demo_admin'),
-        fullName: 'Demo Administrator',
-        email: 'admin@local.invalid',
-        username: 'admin@123',
-        role: 'admin',
-        permissions: [...ADMIN_PERMISSIONS],
-        isPrimarySuperAdmin: false,
-        isPortalAdmin: false,
-        status: 'active',
-        isDemo: true
-      };
-    } else {
-      user = {
-        id: databaseService.generateId('demo_user'),
-        fullName: enteredUsername,
-        email: enteredUsername.includes('@') ? enteredUsername : `${databaseService.generateId('demo')}@local.invalid`,
-        username: enteredUsername,
-        role: 'user',
-        status: 'active',
-        isDemo: true
-      };
+    if (enteredUsername.toLowerCase() === config.auth.portalAdminUsername.toLowerCase()) {
+      return this.loginAdmin({
+        username: config.auth.portalAdminUsername,
+        password: enteredPassword,
+        ip,
+        userAgent
+      });
     }
-
-    const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + config.auth.sessionTtlMs).toISOString();
-    const session = {
-      id: databaseService.generateId('demo_session'),
-      userId: user.id,
-      expiresAt,
-      demo: true
-    };
-    this.demoSessions.set(token, { session, user: this.sanitizeUser(user) });
-    return { token, expiresAt, user: this.sanitizeUser(user) };
-  }
-
-  isDemoToken(rawToken) {
-    return typeof rawToken === 'string' && this.demoSessions.has(rawToken);
+    return this.loginUser({ email: enteredUsername, password: enteredPassword, ip, userAgent });
   }
 
   isAdminConfigured() {
@@ -968,6 +925,7 @@ class AuthService {
       username: cleanEmail,
       passwordHash: this.hashPassword(rawPassword),
       role: 'user', // Strictly enforce regular user role
+      isDemo: true,
       status: 'active',
       createdAt: now,
       lastLoginAt: null,
@@ -1168,18 +1126,6 @@ class AuthService {
   authenticateToken(rawToken) {
     if (!rawToken || typeof rawToken !== 'string') return null;
 
-    const demoAuth = this.demoSessions.get(rawToken);
-    if (demoAuth) {
-      if (Date.parse(demoAuth.session.expiresAt) <= Date.now()) {
-        this.demoSessions.delete(rawToken);
-        return null;
-      }
-      return {
-        session: demoAuth.session,
-        user: this.sanitizeUser(demoAuth.user)
-      };
-    }
-
     this.pruneExpiredSessions();
     const tokenHash = this.hashToken(rawToken);
     const sessions = databaseService.getCollection('sessions');
@@ -1198,7 +1144,6 @@ class AuthService {
 
   logout(rawToken, user = null, { ip = null, userAgent = null } = {}) {
     if (!rawToken) return;
-    if (this.demoSessions.delete(rawToken)) return;
     const tokenHash = this.hashToken(rawToken);
     const sessions = databaseService.getCollection('sessions');
     const idx = sessions.findIndex(s => s.tokenHash === tokenHash);

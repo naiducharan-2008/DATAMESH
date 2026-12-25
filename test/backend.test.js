@@ -57,6 +57,7 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
   let bobToken = null;
   let bobId = null;
   let pendingReqId = null;
+  let pendingUploadBuffer = null;
   let declinedReqId = null;
 
   function makeRequest(options, body = null) {
@@ -316,6 +317,7 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
       });
       assert.strictEqual(res.status, 204);
       assert.strictEqual(res.headers['access-control-allow-origin'], 'https://naiducharan-2008.github.io');
+      assert.strictEqual(res.headers['access-control-allow-credentials'], 'true');
       assert.ok(res.headers['access-control-allow-headers'].includes('Authorization'));
       assert.ok(res.headers['access-control-allow-methods'].includes('PATCH'));
     });
@@ -324,9 +326,10 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
       const idx = await makeRequest({ path: '/', method: 'GET' });
       assert.strictEqual(idx.status, 200);
       assert.ok(idx.text.includes('DATA MESH'));
+      assert.ok(idx.text.includes('DEMO MODE'));
       assert.ok(idx.text.includes('User Login'));
       assert.ok(idx.text.includes('Admin Login'));
-      assert.ok(!idx.text.includes('Create User Account'));
+      assert.ok(idx.text.includes('Create User Account'));
       assert.ok(!idx.text.includes('Create Admin Account'));
       assert.ok(!idx.text.includes('admin-register-form'));
       assert.ok(!idx.text.includes(process.env.ADMIN_PASSWORD));
@@ -337,6 +340,9 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
       assert.ok(js.text.includes('DATA MESH frontend loaded'));
       assert.ok(!js.text.includes('/auth/admin/register'));
       assert.ok(!js.text.includes('admin-register-form'));
+      assert.ok(!js.text.includes('createDemoDashboardData'));
+      assert.ok(js.text.includes("apiRequest('/auth/login'"));
+      assert.ok(js.text.includes("apiRequest('/auth/admin/login'"));
       assert.ok(!js.text.includes(process.env.ADMIN_PASSWORD));
       assert.ok(!js.text.includes(process.env.ADMIN_PORTAL_PASSWORD));
       assert.ok(!js.text.includes('localStorage'));
@@ -549,32 +555,33 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
       assert.strictEqual(restored.json.user.id, portalAdmin.id);
     });
 
-    test('In-memory demo login supports Admin and arbitrary User identities without persisting sessions', async () => {
+    test('Demo login uses persistent user accounts and the configured Portal Admin', async () => {
       const users = databaseService.getCollection('users');
       const sessions = databaseService.getCollection('sessions');
       const userCount = users.length;
       const sessionCount = sessions.length;
-      const loginActivityCount = databaseService.getCollection('loginActivity').length;
       const founder = users.find(user => user.isPrimarySuperAdmin);
       const founderHash = founder.passwordHash;
-      const adminHash = users.find(user => user.isPortalAdmin).passwordHash;
+      const portalAdmin = users.find(user => user.isPortalAdmin);
+      const adminHash = portalAdmin.passwordHash;
 
       const invalidAdmin = await makeRequest({ path: '/api/auth/demo-login', method: 'POST' }, {
-        username: 'admin@123',
+        username: config.auth.portalAdminUsername.toLowerCase(),
         password: 'wrong-password'
       });
       assert.strictEqual(invalidAdmin.status, 401);
-      assert.match(invalidAdmin.json.error, /Invalid administrator password/);
+      assert.match(invalidAdmin.json.error, /Invalid administrator credentials/);
 
       const adminLogin = await makeRequest({ path: '/api/auth/demo-login', method: 'POST' }, {
-        username: 'admin@123',
-        password: '123@123'
+        username: config.auth.portalAdminUsername.toLowerCase(),
+        password: config.auth.portalAdminPassword
       });
       assert.strictEqual(adminLogin.status, 200);
       assert.strictEqual(adminLogin.json.user.role, 'admin');
-      assert.strictEqual(adminLogin.json.user.username, 'admin@123');
+      assert.strictEqual(adminLogin.json.user.id, portalAdmin.id);
+      assert.strictEqual(adminLogin.json.user.username, portalAdmin.username);
       assert.strictEqual(adminLogin.json.user.isPrimarySuperAdmin, false);
-      assert.strictEqual(adminLogin.headers['set-cookie'], undefined);
+      assert.match(adminLogin.headers['set-cookie'].join(';'), /HttpOnly/);
       assert.ok(adminLogin.json.token);
       assert.strictEqual(authService.hasPermission(adminLogin.json.user, 'manage_storage'), true);
       assert.strictEqual((await makeRequest({
@@ -583,36 +590,37 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
         headers: authHeaders(adminLogin.json.token)
       })).status, 200);
 
-      for (const [username, password] of [['charan', '12345'], ['evaluator', 'demo123']]) {
-        const userLogin = await makeRequest({ path: '/api/auth/demo-login', method: 'POST' }, { username, password });
-        assert.strictEqual(userLogin.status, 200);
-        assert.strictEqual(userLogin.json.user.role, 'user');
-        assert.strictEqual(userLogin.json.user.fullName, username);
-        assert.strictEqual(userLogin.headers['set-cookie'], undefined);
-        assert.strictEqual((await makeRequest({
-          path: '/api/user/dashboard',
-          method: 'GET',
-          headers: authHeaders(userLogin.json.token)
-        })).status, 200);
-        assert.strictEqual((await makeRequest({
-          path: '/api/dashboard',
-          method: 'GET',
-          headers: authHeaders(userLogin.json.token)
-        })).status, 403);
+      const userLogin = await makeRequest({ path: '/api/auth/demo-login', method: 'POST' }, {
+        username: 'alice@example.com',
+        password: 'AlicePassword123'
+      });
+      assert.strictEqual(userLogin.status, 200);
+      assert.strictEqual(userLogin.json.user.role, 'user');
+      assert.strictEqual(userLogin.json.user.id, aliceId);
+      assert.match(userLogin.headers['set-cookie'].join(';'), /HttpOnly/);
+      assert.strictEqual((await makeRequest({
+        path: '/api/user/dashboard',
+        method: 'GET',
+        headers: authHeaders(userLogin.json.token)
+      })).status, 200);
+      assert.strictEqual((await makeRequest({
+        path: '/api/dashboard',
+        method: 'GET',
+        headers: authHeaders(userLogin.json.token)
+      })).status, 403);
 
-        const logout = await makeRequest({
-          path: '/api/auth/logout',
-          method: 'POST',
-          headers: authHeaders(userLogin.json.token)
-        });
-        assert.strictEqual(logout.status, 200);
-        assert.strictEqual(logout.headers['set-cookie'], undefined);
-        assert.strictEqual((await makeRequest({
-          path: '/api/user/dashboard',
-          method: 'GET',
-          headers: authHeaders(userLogin.json.token)
-        })).status, 401);
-      }
+      const userLogout = await makeRequest({
+        path: '/api/auth/logout',
+        method: 'POST',
+        headers: authHeaders(userLogin.json.token)
+      });
+      assert.strictEqual(userLogout.status, 200);
+      assert.match(userLogout.headers['set-cookie'].join(';'), /1970/);
+      assert.strictEqual((await makeRequest({
+        path: '/api/user/dashboard',
+        method: 'GET',
+        headers: authHeaders(userLogin.json.token)
+      })).status, 401);
 
       const adminLogout = await makeRequest({
         path: '/api/auth/logout',
@@ -620,15 +628,14 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
         headers: authHeaders(adminLogin.json.token)
       });
       assert.strictEqual(adminLogout.status, 200);
-      assert.strictEqual(adminLogout.headers['set-cookie'], undefined);
+      assert.match(adminLogout.headers['set-cookie'].join(';'), /1970/);
       assert.strictEqual(authService.authenticateToken(adminLogin.json.token), null);
       assert.strictEqual(users.length, userCount);
       assert.strictEqual(sessions.length, sessionCount);
-      assert.strictEqual(databaseService.getCollection('loginActivity').length, loginActivityCount);
       assert.strictEqual(founder.passwordHash, founderHash);
-      assert.strictEqual(users.find(user => user.isPortalAdmin).passwordHash, adminHash);
+      assert.strictEqual(portalAdmin.passwordHash, adminHash);
       const serializedDatabase = fs.readFileSync(path.join(tempDataDir, 'database.json'), 'utf8');
-      for (const demoInput of ['123@123', 'wrong-password', 'charan', 'evaluator']) {
+      for (const demoInput of [config.auth.portalAdminPassword, 'wrong-password', 'AlicePassword123']) {
         assert.ok(!serializedDatabase.includes(demoInput));
       }
     });
@@ -935,8 +942,31 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
   });
 
   describe('Private File Upload & Administrator Approval Workflow', () => {
+    test('Production requires durable object storage before accepting file uploads', async () => {
+      const originalNodeEnv = config.server.nodeEnv;
+      const requestCount = databaseService.getCollection('uploadRequests').length;
+      config.server.nodeEnv = 'production';
+      try {
+        await assert.rejects(
+          uploadRequestService.createUserUpload({
+            file: {
+              originalname: 'not-persisted.pdf',
+              mimetype: 'application/pdf',
+              buffer: Buffer.from('%PDF-demo')
+            },
+            user: authService.getUserById(aliceId)
+          }),
+          err => err.status === 503 && /Persistent file storage is not configured/.test(err.message)
+        );
+        assert.strictEqual(databaseService.getCollection('uploadRequests').length, requestCount);
+      } finally {
+        config.server.nodeEnv = originalNodeEnv;
+      }
+    });
+
     test('Regular user upload is stored privately with Pending Approval status', async () => {
-      const mp = buildMultipartBody('file', 'alice-report.txt', 'text/plain', Buffer.from('Quarterly secure report'));
+      pendingUploadBuffer = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
+      const mp = buildMultipartBody('file', 'alice-report.pdf', 'application/pdf', pendingUploadBuffer);
       const res = await makeRequest(
         {
           path: '/api/objects/upload',
@@ -961,7 +991,23 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
       // Admin receives pending notification & request
       const adminReqs = await makeRequest({ path: '/api/admin/requests?status=pending', method: 'GET', headers: authHeaders(adminToken) });
       assert.strictEqual(adminReqs.status, 200);
-      assert.ok(adminReqs.json.requests.some(r => r.id === pendingReqId));
+      const visibleRequest = adminReqs.json.requests.find(r => r.id === pendingReqId);
+      assert.ok(visibleRequest);
+      assert.strictEqual(visibleRequest.uploaderId, aliceId);
+      assert.strictEqual(visibleRequest.uploaderName, 'Alice Tester');
+      assert.strictEqual(visibleRequest.originalName, 'alice-report.pdf');
+      assert.strictEqual(visibleRequest.mimeType, 'application/pdf');
+      assert.strictEqual(visibleRequest.sizeBytes, pendingUploadBuffer.length);
+      assert.ok(visibleRequest.uploadedAt);
+      assert.strictEqual(visibleRequest.status, 'pending');
+      const alicePendingUploads = await makeRequest({
+        path: '/api/user/uploads?status=pending',
+        method: 'GET',
+        headers: authHeaders(aliceToken)
+      });
+      assert.ok(alicePendingUploads.json.uploads.some(upload =>
+        upload.id === pendingReqId && upload.status === 'pending'
+      ));
 
       const adminNotifs = await makeRequest({ path: '/api/admin/notifications', method: 'GET', headers: authHeaders(adminToken) });
       assert.strictEqual(adminNotifs.status, 200);
@@ -976,7 +1022,15 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
         headers: authHeaders(adminToken)
       });
       assert.strictEqual(preview.status, 200);
-      assert.strictEqual(preview.text, 'Quarterly secure report');
+      assert.deepStrictEqual(preview.buffer, pendingUploadBuffer);
+
+      const privateDownload = await makeRequest({
+        path: `/api/admin/requests/${pendingReqId}/download`,
+        method: 'GET',
+        headers: authHeaders(adminToken)
+      });
+      assert.strictEqual(privateDownload.status, 200);
+      assert.deepStrictEqual(privateDownload.buffer, pendingUploadBuffer);
 
       const approve = await makeRequest({
         path: `/api/admin/requests/${pendingReqId}/approve`,
@@ -989,7 +1043,7 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
 
       // Bob can now see and download the approved file
       const bobShared = await makeRequest({ path: '/api/user/shared-files', method: 'GET', headers: authHeaders(bobToken) });
-      assert.strictEqual(bobShared.json.files.some(f => f.name === publishedName), true);
+      assert.strictEqual(bobShared.json.files.some(f => f.name === publishedName && f.originalName === 'alice-report.pdf'), true);
 
       const dl = await makeRequest({
         path: `/api/objects/${encodeURIComponent(publishedName)}/download`,
@@ -997,11 +1051,34 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
         headers: authHeaders(bobToken)
       });
       assert.strictEqual(dl.status, 200);
-      assert.strictEqual(dl.text, 'Quarterly secure report');
+      assert.deepStrictEqual(dl.buffer, pendingUploadBuffer);
 
       // Alice receives approval notification
       const aliceNotifs = await makeRequest({ path: '/api/user/notifications', method: 'GET', headers: authHeaders(aliceToken) });
       assert.ok(aliceNotifs.json.notifications.some(n => n.type === 'file_approved' && n.relatedRequestId === pendingReqId));
+
+      const oldToken = aliceToken;
+      const logout = await makeRequest({
+        path: '/api/auth/logout',
+        method: 'POST',
+        headers: authHeaders(oldToken)
+      });
+      assert.strictEqual(logout.status, 200);
+      const newSession = await makeRequest({ path: '/api/auth/login', method: 'POST' }, {
+        email: 'alice@example.com',
+        password: 'AlicePassword123'
+      });
+      assert.strictEqual(newSession.status, 200);
+      assert.strictEqual(newSession.json.user.id, aliceId);
+      aliceToken = newSession.json.token;
+      const refreshedUploads = await makeRequest({
+        path: '/api/user/uploads?status=approved',
+        method: 'GET',
+        headers: authHeaders(aliceToken)
+      });
+      assert.ok(refreshedUploads.json.uploads.some(upload =>
+        upload.id === pendingReqId && upload.status === 'approved' && upload.publishedObjectName === publishedName
+      ));
     });
 
     test('Declined upload remains unavailable to other users and uploader sees reason', async () => {
@@ -1056,9 +1133,9 @@ describe('DATA MESH Full-Stack Auth, RBAC, Approval & Distributed Storage Tests'
       await makeRequest({ path: '/api/nodes/node-1/toggle', method: 'POST', headers: authHeaders(adminToken) });
 
       // Corrupt & delete as admin succeeds
-      const corrupt = await makeRequest({ path: '/api/objects/alice-report.txt/corrupt', method: 'POST', headers: authHeaders(adminToken) });
+      const corrupt = await makeRequest({ path: '/api/objects/alice-report.pdf/corrupt', method: 'POST', headers: authHeaders(adminToken) });
       assert.strictEqual(corrupt.status, 200);
-      const del = await makeRequest({ path: '/api/objects/alice-report.txt', method: 'DELETE', headers: authHeaders(adminToken) });
+      const del = await makeRequest({ path: '/api/objects/alice-report.pdf', method: 'DELETE', headers: authHeaders(adminToken) });
       assert.strictEqual(del.status, 200);
 
       // Suspend Bob -> Bob's token is immediately invalidated

@@ -1,6 +1,6 @@
 console.log('DATA MESH frontend loaded');
 
-const DEMO_AUTH_MODE = true;
+const DEMO_MODE = true;
 const configuredApiBase = document.querySelector('meta[name="api-base-url"]')?.content.trim();
 const API_BASE = location.hostname.endsWith('github.io') ? (configuredApiBase || '/api') : '/api';
 const ADMIN_VIEW_PERMISSIONS = {
@@ -40,7 +40,7 @@ function hasAdminPermission(permission, user = state.user) {
 
 const state = {
   user: null,
-  demoToken: null,
+  sessionToken: null,
   adminInviteToken: null,
   activeView: 'overview',
   fileViewMode: 'grid', // 'grid' | 'list'
@@ -73,57 +73,6 @@ const state = {
   socket: null,
   pollTimer: null
 };
-
-function createDemoDashboardData(user) {
-  const now = new Date().toISOString();
-  const nodes = [
-    { id: 'node-1', name: 'Storage Node 1', status: 'healthy', capacityBytes: 107374182400, usedBytes: 0, replicaCount: 0, objects: [] },
-    { id: 'node-2', name: 'Storage Node 2', status: 'healthy', capacityBytes: 107374182400, usedBytes: 0, replicaCount: 0, objects: [] },
-    { id: 'node-3', name: 'Storage Node 3', status: 'healthy', capacityBytes: 107374182400, usedBytes: 0, replicaCount: 0, objects: [] },
-    { id: 'node-4', name: 'Storage Node 4', status: 'healthy', capacityBytes: 107374182400, usedBytes: 0, replicaCount: 0, objects: [] }
-  ];
-  return {
-    connected: true,
-    mode: 'demo-mesh',
-    overview: {
-      storageCapacity: '400.0 GB',
-      availableStorage: '400.0 GB',
-      usedStorage: '0 B',
-      storageUsagePercent: '0.0%',
-      storageVolumeNode: 'Demo Cluster Aggregate',
-      nodeHealth: '4 / 4',
-      replicationHealth: 'Healthy',
-      systemAvailability: '100%',
-      storageThroughput: '1.42 MB/s'
-    },
-    summary: {
-      totalUsers: 0,
-      activeUsers: 0,
-      suspendedUsers: 0,
-      totalUploadedFiles: 0,
-      totalStoredObjects: 0,
-      pendingApprovals: 0,
-      approvedFiles: 0,
-      declinedFiles: 0,
-      unreadNotifications: 0,
-      totalStorageUsed: '0 B',
-      totalStorageCapacity: '400.0 GB',
-      totalStorageNodes: 4,
-      healthyNodes: 4
-    },
-    recentRegistrations: [],
-    recentLogins: [],
-    nodes,
-    objects: [],
-    activity: [],
-    settings: {
-      maxUploadMb: 100,
-      allowRegistration: true,
-      requireApproval: true,
-      replicationFactor: 3
-    }
-  };
-}
 
 // =========================================================================
 // UTILITIES
@@ -200,99 +149,9 @@ function showToast(message, type = 'success') {
 // API & SESSION HELPERS
 // =========================================================================
 async function apiRequest(endpoint, options = {}) {
-  if (DEMO_AUTH_MODE) {
-    if (endpoint === '/auth/demo-login') {
-      let credentials = {};
-      try { credentials = JSON.parse(options.body || '{}'); } catch {}
-      const username = String(credentials.username || '');
-      const password = String(credentials.password || '');
-      if (!username.trim() || !password) {
-        throw new Error('Enter a username and password to continue.');
-      }
-      if (username === 'admin@123') {
-        if (password !== '123@123') {
-          throw new Error('Invalid administrator password.');
-        }
-        return {
-          success: true,
-          token: `demo_${Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, '0')).join('')}`,
-          user: {
-            id: 'demo_admin',
-            fullName: 'Demo Administrator',
-            email: 'admin@local.invalid',
-            username: 'admin@123',
-            role: 'admin',
-            permissions: [
-              'view_dashboard',
-              'manage_users',
-              'manage_uploads',
-              'manage_storage',
-              'view_activity',
-              'manage_settings',
-              'manage_administrators'
-            ],
-            isPrimarySuperAdmin: false,
-            status: 'active',
-            isDemo: true
-          }
-        };
-      }
-      return {
-        success: true,
-        token: `demo_${Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, '0')).join('')}`,
-        user: {
-          id: 'demo_user',
-          fullName: username.trim(),
-          email: username.includes('@') ? username : `${username.trim()}@local.invalid`,
-          username: username.trim(),
-          role: 'user',
-          status: 'active',
-          isDemo: true
-        }
-      };
-    }
-    if (endpoint === '/auth/logout') {
-      return { success: true, message: 'Demo session cleared.' };
-    }
-    if (endpoint === '/dashboard') {
-      return createDemoDashboardData(state.user);
-    }
-    if (endpoint === '/admin/users') return { users: [] };
-    if (endpoint === '/admin/login-activity') return { records: [] };
-    if (endpoint === '/admin/requests') return { requests: [] };
-    if (endpoint === '/admin/notifications') return { notifications: [], unreadCount: 0 };
-    if (endpoint === '/admin/administrators') return { administrators: [], invitations: [] };
-    if (endpoint === '/user/dashboard') {
-      return {
-        user: state.user,
-        stats: {
-          totalUploads: 0,
-          pendingUploads: 0,
-          approvedUploads: 0,
-          declinedUploads: 0,
-          sharedFilesCount: 0,
-          unreadNotifications: 0
-        },
-        maxUploadMb: 100,
-        requireApproval: true,
-        recentUploads: [],
-        notifications: []
-      };
-    }
-    if (endpoint === '/user/uploads') return { uploads: [], stats: { total: 0, pending: 0, approved: 0, declined: 0 } };
-    if (endpoint === '/user/shared-files') return { files: [] };
-    if (endpoint === '/user/notifications') return { notifications: [], unreadCount: 0 };
-    if (endpoint === '/admin/settings') return { settings: createDemoDashboardData(state.user).settings };
-    if (endpoint === '/health') return { status: 'ok', demo: true };
-    if (endpoint.startsWith('/notifications')) return { notifications: [], unreadCount: 0 };
-    if (options.method === 'POST' || options.method === 'PATCH' || options.method === 'DELETE') {
-      return { success: true, message: 'Demo action completed locally.', nodes: createDemoDashboardData(state.user).nodes };
-    }
-  }
-
   const headers = new Headers(options.headers || {});
-  if (DEMO_AUTH_MODE && state.demoToken) {
-    headers.set('Authorization', `Bearer ${state.demoToken}`);
+  if (state.sessionToken) {
+    headers.set('Authorization', `Bearer ${state.sessionToken}`);
   }
   if (!(options.body instanceof FormData) && !headers.has('Content-Type') && options.body !== undefined) {
     headers.set('Content-Type', 'application/json');
@@ -301,7 +160,7 @@ async function apiRequest(endpoint, options = {}) {
   const response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers,
-    credentials: DEMO_AUTH_MODE ? 'omit' : 'include'
+    credentials: 'include'
   });
 
   if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/admin/login') && !endpoint.startsWith('/auth/demo-login') && !endpoint.startsWith('/auth/register')) {
@@ -319,13 +178,13 @@ async function apiRequest(endpoint, options = {}) {
 
 async function fetchAuthenticatedBlob(endpoint) {
   const headers = new Headers();
-  if (DEMO_AUTH_MODE && state.demoToken) {
-    headers.set('Authorization', `Bearer ${state.demoToken}`);
+  if (state.sessionToken) {
+    headers.set('Authorization', `Bearer ${state.sessionToken}`);
   }
   const response = await fetch(`${API_BASE}${endpoint}`, {
     method: 'GET',
     headers,
-    credentials: DEMO_AUTH_MODE ? 'omit' : 'include'
+    credentials: 'include'
   });
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
@@ -359,9 +218,9 @@ function uploadFileWithProgress(file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE}/objects/upload`, true);
-    xhr.withCredentials = !DEMO_AUTH_MODE;
-    if (DEMO_AUTH_MODE && state.demoToken) {
-      xhr.setRequestHeader('Authorization', `Bearer ${state.demoToken}`);
+    xhr.withCredentials = true;
+    if (state.sessionToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${state.sessionToken}`);
     }
 
     xhr.upload.addEventListener('progress', e => {
@@ -736,7 +595,7 @@ function showAuthScreen(tab = 'login', message = '', type = 'error') {
 
 function clearSession() {
   state.user = null;
-  state.demoToken = null;
+  state.sessionToken = null;
   state.userDashboard = null;
   state.adminDashboard = null;
   state.administrators = [];
@@ -758,17 +617,6 @@ function clearSession() {
   }
 }
 
-function resetDemoAuthentication() {
-  clearSession();
-  loginForm?.reset();
-  adminLoginForm?.reset();
-  showAuthScreen('login');
-}
-
-if (DEMO_AUTH_MODE) {
-  window.addEventListener('pageshow', resetDemoAuthentication);
-}
-
 document.querySelectorAll('[data-auth-tab]').forEach(btn => {
   btn.addEventListener('click', () => switchAuthTab(btn.dataset.authTab));
 });
@@ -786,21 +634,21 @@ document.querySelectorAll('[data-toggle-pwd]').forEach(btn => {
 loginForm?.addEventListener('submit', async e => {
   e.preventDefault();
   setAuthAlert('');
-  const username = document.getElementById('login-email').value;
+  const email = document.getElementById('login-email').value.trim();
   const password = document.getElementById('login-password').value;
-  if (!username.trim() || !password) {
-    return setAuthAlert('Please enter a username and password.', 'error');
+  if (!email || !password) {
+    return setAuthAlert('Please enter your email address and password.', 'error');
   }
 
   const btn = document.getElementById('login-submit-btn');
   btn.disabled = true;
-  btn.textContent = 'Starting demo session...';
+  btn.textContent = 'Signing in...';
   try {
-    const res = await apiRequest('/auth/demo-login', {
+    const res = await apiRequest('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ email, password })
     });
-    state.demoToken = res.token;
+    state.sessionToken = res.token;
     state.user = res.user;
     state.activeView = 'overview';
     loginForm.reset();
@@ -811,7 +659,7 @@ loginForm?.addEventListener('submit', async e => {
     setAuthAlert(err.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Continue to User Dashboard';
+    btn.textContent = 'Sign In to User Dashboard';
   }
 });
 
@@ -841,6 +689,7 @@ registerForm?.addEventListener('submit', async e => {
       method: 'POST',
       body: JSON.stringify({ fullName, email, password, confirmPassword })
     });
+    state.sessionToken = res.token;
     state.user = res.user;
     state.activeView = 'overview';
     registerForm.reset();
@@ -867,11 +716,11 @@ adminLoginForm?.addEventListener('submit', async e => {
   btn.disabled = true;
   btn.textContent = 'Verifying administrator...';
   try {
-    const res = await apiRequest('/auth/demo-login', {
+    const res = await apiRequest('/auth/admin/login', {
       method: 'POST',
       body: JSON.stringify({ username, password })
     });
-    state.demoToken = res.token;
+    state.sessionToken = res.token;
     state.user = res.user;
     state.activeView = 'overview';
     adminLoginForm.reset();
@@ -984,7 +833,9 @@ function renderSidebar() {
   const isAdmin = isAdministrator();
   const items = isAdmin ? getAdminNavItems() : getUserNavItems();
 
-  document.getElementById('sidebar-role-label').textContent = isAdmin ? (state.user.role === 'super_admin' ? 'SUPER ADMIN CONTROL' : 'ADMIN CONTROL PANEL') : 'USER WORKSPACE';
+  document.getElementById('sidebar-role-label').textContent = isAdmin
+    ? `${DEMO_MODE ? 'DEMO MODE · ' : ''}${state.user.role === 'super_admin' ? 'SUPER ADMIN CONTROL' : 'ADMIN CONTROL PANEL'}`
+    : `${DEMO_MODE ? 'DEMO MODE · ' : ''}USER WORKSPACE`;
   document.getElementById('sidebar-note-title').textContent = isAdmin ? 'Administrator Control' : 'Private Upload System';
   document.getElementById('sidebar-note-copy').textContent = isAdmin
     ? state.user.role === 'super_admin'
@@ -1058,8 +909,8 @@ function updateTopbarStatus() {
     statusBadge.innerHTML = `<i aria-hidden="true" style="background:${color};"></i> ${label} (${healthy}/${total})`;
     if (footerStatus) footerStatus.innerHTML = `<i style="background:${color};"></i> ${label}`;
   } else {
-    statusBadge.innerHTML = `<i aria-hidden="true" style="background:#10b981;"></i> ${DEMO_AUTH_MODE ? 'Demo Session' : 'Secure Session'}`;
-    if (footerStatus) footerStatus.innerHTML = `<i style="background:#10b981;"></i> ${isAdministrator() ? 'Demo administrator session active' : `Demo user: ${escapeHtml(state.user.username || state.user.fullName)}`}`;
+    statusBadge.innerHTML = `<i aria-hidden="true" style="background:#10b981;"></i> ${DEMO_MODE ? 'DEMO MODE' : 'Secure Session'}`;
+    if (footerStatus) footerStatus.innerHTML = `<i style="background:#10b981;"></i> ${DEMO_MODE ? 'Shared backend demo session' : 'Secure session active'}`;
   }
 }
 
@@ -1196,9 +1047,6 @@ function connectWebSocket() {
   try {
     const wsUrl = new URL('/ws', new URL(API_BASE, location.href));
     wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-    if (DEMO_AUTH_MODE && state.demoToken) {
-      wsUrl.searchParams.set('token', state.demoToken);
-    }
     const socket = new WebSocket(wsUrl.href);
     state.socket = socket;
 
@@ -1739,7 +1587,7 @@ function renderUserProfile(main) {
       <div>
         <p class="eyebrow">ACCOUNT</p>
         <h1>My Profile</h1>
-        <p>Your temporary demo identity and personal upload summary. Demo login credentials are not saved.</p>
+        <p>Your demo account and upload history are stored in the shared backend.</p>
       </div>
     </div>
 
@@ -2400,7 +2248,7 @@ function renderAdminUsersView(main, heading) {
             </tbody>
           </table>
         </div>
-      ` : `<div class="empty-state"><strong>No users found</strong><p>Temporary demo identities are not saved as user accounts.</p></div>`}
+      ` : `<div class="empty-state"><strong>No users found</strong><p>Registered demo accounts will appear here after their first signup.</p></div>`}
     </div>
   `;
 
@@ -3181,10 +3029,6 @@ async function bootstrap() {
     showAuthScreen('invite');
     return;
   }
-  if (DEMO_AUTH_MODE) {
-    resetDemoAuthentication();
-    return;
-  }
   try {
     const resp = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
     if (resp.ok) {
@@ -3195,9 +3039,14 @@ async function bootstrap() {
         await enterDashboard();
         return;
       }
+    } else if (resp.status >= 500) {
+      showAuthScreen('login', 'The authentication service is unavailable. Please try again later.', 'error');
+      return;
     }
-  } catch {
+  } catch (err) {
     clearSession();
+    showAuthScreen('login', `Could not connect to the shared demo backend: ${err.message}`, 'error');
+    return;
   }
   showAuthScreen('login');
 }
