@@ -50,8 +50,12 @@ router.post('/demo-login', (req, res, next) => {
   try {
     const result = authService.loginDemo({
       username: req.body?.username,
-      password: req.body?.password
+      password: req.body?.password,
+      ip: req.ip || req.socket?.remoteAddress,
+      userAgent: req.get('User-Agent')
     });
+    setSessionCookie(res, result.token, result.expiresAt);
+    notifyAdmins();
     res.json({
       success: true,
       message: 'Demo login successful.',
@@ -135,9 +139,6 @@ router.post('/logout', (req, res) => {
     ip: req.ip || req.socket?.remoteAddress,
     userAgent: req.get('User-Agent')
   });
-  if (auth?.session?.demo) {
-    return res.json({ success: true, message: 'Demo session cleared.' });
-  }
   clearSessionCookie(res);
   res.json({ success: true, message: 'Logged out successfully.' });
 });

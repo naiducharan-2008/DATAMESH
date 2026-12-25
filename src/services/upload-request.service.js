@@ -20,6 +20,14 @@ const PREVIEWABLE_TYPES = new Set([
 ]);
 
 class UploadRequestService {
+  requireDurableStorage() {
+    if (config.server.nodeEnv === 'production' && !objectStore.isEnabled()) {
+      const err = new Error('Persistent file storage is not configured. Configure the S3-compatible storage environment variables before uploading in production.');
+      err.status = 503;
+      throw err;
+    }
+  }
+
   ensurePrivateDir() {
     const dir = config.storage.privateUploadsDir;
     if (!fs.existsSync(dir)) {
@@ -106,6 +114,7 @@ class UploadRequestService {
   }
 
   async createUserUpload({ file, user }) {
+    this.requireDurableStorage();
     const settings = databaseService.getSettings();
     const maxBytes = (settings.maxUploadMb || 100) * 1024 * 1024;
     if (file.buffer.length > maxBytes) {
@@ -173,6 +182,7 @@ class UploadRequestService {
   }
 
   async createAdminDirectUpload({ file, admin }) {
+    this.requireDurableStorage();
     const requestId = databaseService.generateId('req');
     const safeOriginalName = sanitizeFileName(file.originalname);
     const uniqueObjectName = storageNodeService.ensureUniqueObjectName(safeOriginalName);

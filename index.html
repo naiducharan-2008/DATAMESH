@@ -31,12 +31,13 @@
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <span>DATA<span class="brand-accent">MESH</span></span>
         </div>
-        <p class="eyebrow">SECURE DISTRIBUTED OBJECT STORAGE</p>
+        <p class="eyebrow">DEMO MODE · SHARED BACKEND</p>
         <h1>Store, Review &amp; Protect Your Files</h1>
         <p class="auth-hero-copy">
-          A fault-tolerant 4-node storage platform with temporary demo logins,
+          A fault-tolerant 4-node storage platform with shared demo accounts,
           private uploads, administrator-controlled approval workflows, and live
-          SHA-256 integrity verification.
+          SHA-256 integrity verification. Demo accounts and upload records are
+          stored by the backend, not in this browser.
         </p>
 
         <div class="auth-feature-list">
@@ -67,6 +68,7 @@
       <section class="auth-panel panel" aria-label="Authentication">
         <div class="auth-tabs" role="tablist">
           <button type="button" class="auth-tab active" data-auth-tab="login" role="tab" aria-selected="true">User Login</button>
+          <button type="button" class="auth-tab" data-auth-tab="register" role="tab" aria-selected="false">Create User Account</button>
           <button type="button" class="auth-tab auth-tab-admin" data-auth-tab="admin" role="tab" aria-selected="false">Admin Login</button>
         </div>
 
@@ -75,42 +77,76 @@
         <!-- User Login Form -->
         <form id="login-form" class="auth-form" autocomplete="off" novalidate>
           <div class="auth-form-header">
-            <h2>User Demo Login</h2>
-            <p>Enter any username and password to open the User Dashboard. No account is created.</p>
+            <span class="state-tag state-admin">DEMO MODE</span>
+            <h2>User Login</h2>
+            <p>Sign in with your registered demo email and password. Your account and activity are shared with the administrator dashboard.</p>
           </div>
           <label class="field">
-            <span>Username</span>
-            <input type="text" id="login-email" name="username" placeholder="Enter any username" required autocomplete="username">
+            <span>Email address</span>
+            <input type="email" id="login-email" name="email" placeholder="you@example.com" required autocomplete="username">
           </label>
           <label class="field">
             <span>Password</span>
             <div class="password-input-wrap">
-              <input type="password" id="login-password" name="password" placeholder="Enter your password" required autocomplete="off">
+              <input type="password" id="login-password" name="password" placeholder="Enter your password" required autocomplete="current-password">
               <button type="button" class="pwd-toggle" data-toggle-pwd="login-password" aria-label="Toggle password visibility">Show</button>
             </div>
           </label>
-          <button type="submit" class="button button-primary auth-submit" id="login-submit-btn">Continue to User Dashboard</button>
+          <button type="submit" class="button button-primary auth-submit" id="login-submit-btn">Sign In to User Dashboard</button>
+          <div class="auth-switch-row subtle">
+            <span>New to DATA MESH?</span>
+            <button type="button" class="link-btn" data-auth-tab="register">Create User Account</button>
+          </div>
           <div class="auth-switch-row subtle">
             <span>Cluster administrator?</span>
             <button type="button" class="link-btn" data-auth-tab="admin">Open Admin Login</button>
           </div>
         </form>
 
+        <form id="register-form" class="auth-form" hidden autocomplete="on" novalidate>
+          <div class="auth-form-header">
+            <span class="state-tag state-admin">DEMO MODE</span>
+            <h2>Create User Account</h2>
+            <p>Demo accounts, upload history, and approval status are stored in the shared backend.</p>
+          </div>
+          <label class="field">
+            <span>Full name</span>
+            <input type="text" id="register-name" name="fullName" placeholder="Your full name" required autocomplete="name" maxlength="100">
+          </label>
+          <label class="field">
+            <span>Email address</span>
+            <input type="email" id="register-email" name="email" placeholder="you@example.com" required autocomplete="email">
+          </label>
+          <label class="field">
+            <span>Create password</span>
+            <input type="password" id="register-password" name="password" placeholder="At least 6 characters" required autocomplete="new-password" minlength="6">
+          </label>
+          <label class="field">
+            <span>Confirm password</span>
+            <input type="password" id="register-confirm" name="confirmPassword" placeholder="Re-enter your password" required autocomplete="new-password" minlength="6">
+          </label>
+          <button type="submit" class="button button-primary auth-submit" id="register-submit-btn">Create Account</button>
+          <div class="auth-switch-row subtle">
+            <span>Already registered?</span>
+            <button type="button" class="link-btn" data-auth-tab="login">Return to User Login</button>
+          </div>
+        </form>
+
         <!-- Dedicated Admin Login Form -->
         <form id="admin-login-form" class="auth-form" hidden autocomplete="off" novalidate>
           <div class="auth-form-header">
-            <span class="state-tag state-admin">HACKATHON DEMO</span>
-            <h2>Admin Demo Login</h2>
-            <p>Use username <strong>admin@123</strong> and password <strong>123@123</strong> for the Admin Dashboard.</p>
+            <span class="state-tag state-admin">DEMO MODE</span>
+            <h2>Admin Login</h2>
+            <p>Use your configured administrator credentials. Admin authentication is verified by the shared backend.</p>
           </div>
           <label class="field">
             <span>Username</span>
-            <input type="text" id="admin-username" name="username" placeholder="admin@123" required autocomplete="off">
+            <input type="text" id="admin-username" name="username" placeholder="Admin@123" required autocomplete="username">
           </label>
           <label class="field">
             <span>Password</span>
             <div class="password-input-wrap">
-              <input type="password" id="admin-password" name="password" placeholder="Enter admin password" required autocomplete="off">
+              <input type="password" id="admin-password" name="password" placeholder="Enter admin password" required autocomplete="current-password">
               <button type="button" class="pwd-toggle" data-toggle-pwd="admin-password" aria-label="Toggle password visibility">Show</button>
             </div>
           </label>

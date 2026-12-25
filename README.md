@@ -14,15 +14,16 @@ DATA MESH is a full-stack distributed object storage and admin-controlled file a
   - **One-time Administrator Invitations**: Invitations expire after 24 hours, store only a token hash, and can be accepted once. Since no email provider is configured, administrators create a link to send manually.
 - **Administrator Permissions**: `view_dashboard`, `manage_users`, `manage_uploads`, `manage_storage`, `view_activity`, `manage_settings`, and `manage_administrators` are enforced by backend route middleware. Administrators cannot grant permissions they do not hold or promote accounts to Founder/Super Admin.
 - **Private Upload & Approval Workflow**:
-  - Regular user uploads are stored privately under `data/private/uploads/` with status `pending`.
+  - Regular user uploads remain private with status `pending` until an administrator reviews them.
   - Files are replicated across the distributed storage nodes and visible in **Shared Files** only after the administrator approves them.
+  - User and administrator dashboards read the same backend records; uploaded metadata and review decisions remain associated with the authenticated account across sessions.
 - **Persistent Backend Storage**:
-  - Set `DATABASE_URL` to use managed PostgreSQL. Account, hierarchy, permission, session, login-history, upload metadata, approval, notification, audit, and settings data are stored in the `datamesh_state` table. If the table is empty, the existing `data/database.json` is imported once.
+  - Set `DATABASE_URL` to use managed PostgreSQL. Account, hierarchy, permission, hashed session tokens, login-history, upload metadata, approval, notification, audit, and settings data are stored in the `datamesh_state` table. If the table is empty, the existing `data/database.json` is imported once.
   - Without `DATABASE_URL`, the app uses atomic JSON writes to `data/database.json` for local development and Docker-volume deployments.
 - **Durable S3-Compatible File Storage**:
   - Configure the S3 environment variables below to store approved objects and private pending uploads in a private bucket. Authenticated downloads continue through the backend; the frontend never receives object-store credentials or public URLs.
   - On startup, existing object metadata and intact local replicas are copied to S3, as are existing pending/declined private uploads. Local source files are retained during migration. S3-backed object metadata is persisted with the database state.
-  - With no S3 settings, local and Docker development continue to use the existing distributed filesystem storage.
+  - With no S3 settings, local and Docker development continue to use the existing distributed filesystem storage. Production uploads fail with HTTP 503 until persistent S3-compatible file storage is configured; Render's free filesystem is ephemeral.
 - **Security Hardening**:
   - Explicit static file allowlist prevents HTTP access to `.env`, `data/`, `src/`, `test/`, or private uploads.
   - Authenticated, role-scoped WebSocket updates (admin telemetry is never broadcast to regular users).
@@ -71,14 +72,14 @@ npm start
 
 Open [http://localhost:3000](http://localhost:3000).
 
-- **User Demo Access**: Select **User Login** and enter any non-empty username and password. No account is created.
-- **Administrator Demo Access**: Select **Admin Login** and enter `admin@123` / `123@123`.
+- **User Demo Access**: Create a demo account with a name, email, and password, then use those credentials to sign in. Accounts and uploads are stored in the shared backend.
+- **Administrator Demo Access**: Select **Admin Login**, use the configured Portal Admin username (`Admin@123`), and enter the password configured privately as `ADMIN_PORTAL_PASSWORD`.
 
-### Temporary Hackathon Demo Authentication
+### Shared Hackathon Demo Mode
 
-The active login screen uses a deliberately temporary demo flow. It issues random bearer tokens held only in the current browser page and backend process memory. Usernames are displayed in the dashboard but are not used to create accounts. The demo token is not written to cookies, localStorage, sessionStorage, or the database. Refreshing the page or restarting the backend clears demo authentication. The exact demo administrator credentials are intentionally public and are not production security; do not use this mode for a real deployment.
+Demo mode uses the real backend authentication and role-protected APIs. User registration creates a regular database account with an scrypt password hash; the separate Portal Admin is bootstrapped from its private environment variable. Login sessions are persisted in the configured database and issued using HttpOnly cookies. The frontend does not persist passwords or session tokens in browser storage, and administrators cannot view user passwords or session tokens.
 
-The existing DATA MESH storage, upload, dashboard, and authorization APIs remain in place. Demo authentication does not create or alter permanent user records, password hashes, or database sessions. The previous persistent authentication endpoints remain available to existing integrations but are not used by the active demo login UI. This repository does not contain an Auth0 integration.
+Pending uploads, their metadata, login activity, and approval decisions are shared between users and administrators through the backend database. Private file bytes require the configured S3-compatible storage in production so they survive Render restarts. This repository does not contain an Auth0 integration.
 
 ## Run with Docker Compose
 
