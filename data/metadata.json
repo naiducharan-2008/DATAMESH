@@ -1,0 +1,27 @@
+[
+  {
+    "name": "LPU_CSE326_CSS_100_MCQ.pdf",
+    "originalName": "LPU_CSE326_CSS_100_MCQ.pdf",
+    "mimeType": "application/pdf",
+    "size": "130.2 KB",
+    "sizeBytes": 133374,
+    "sha256": "d486c37925bceb0fba41172a3a0f5949d17e81fd4117b974c4b7eb5957c85b64",
+    "md5": "07fceae50c8f6ff88b2ecff7f09f00cb",
+    "etag": "07fceae50c8f6ff88b2ecff7f09f00cb",
+    "replicas": [
+      "node-1",
+      "node-3",
+      "node-4"
+    ],
+    "requiredReplicas": 3,
+    "lastModified": "2026-12-24T16:05:34.500Z",
+    "status": "available",
+    "approvalStatus": "approved",
+    "uploaderId": "usr_b5c7ccbf8967d361",
+    "uploaderName": "Naidu Charan",
+    "uploaderEmail": "naiducharan8187@gmail.com",
+    "requestId": "req_26301ecca25c4e44",
+    "approvedAt": "2026-12-24T16:05:34.493Z",
+    "approvedBy": "usr_admin_primary"
+  }
+]
