@@ -46,20 +46,18 @@ router.post('/register', (req, res, next) => {
   }
 });
 
-router.post('/admin/register', (req, res, next) => {
+router.post('/demo-login', (req, res, next) => {
   try {
-    const user = authService.registerAdministrator({
-      fullName: req.body?.fullName,
+    const result = authService.loginDemo({
       username: req.body?.username,
-      email: req.body?.email,
-      password: req.body?.password,
-      ip: req.ip || req.socket?.remoteAddress,
-      userAgent: req.get('User-Agent')
+      password: req.body?.password
     });
-    res.status(201).json({
+    res.json({
       success: true,
-      message: 'Administrator registration submitted. Access is pending Founder Admin approval.',
-      user
+      message: 'Demo login successful.',
+      token: result.token,
+      expiresAt: result.expiresAt,
+      user: result.user
     });
   } catch (err) {
     next(err);
@@ -137,6 +135,9 @@ router.post('/logout', (req, res) => {
     ip: req.ip || req.socket?.remoteAddress,
     userAgent: req.get('User-Agent')
   });
+  if (auth?.session?.demo) {
+    return res.json({ success: true, message: 'Demo session cleared.' });
+  }
   clearSessionCookie(res);
   res.json({ success: true, message: 'Logged out successfully.' });
 });

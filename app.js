@@ -1,5 +1,6 @@
 console.log('DATA MESH frontend loaded');
 
+const DEMO_AUTH_MODE = true;
 const configuredApiBase = document.querySelector('meta[name="api-base-url"]')?.content.trim();
 const API_BASE = location.hostname.endsWith('github.io') ? (configuredApiBase || '/api') : '/api';
 const ADMIN_VIEW_PERMISSIONS = {
@@ -39,6 +40,7 @@ function hasAdminPermission(permission, user = state.user) {
 
 const state = {
   user: null,
+  demoToken: null,
   adminInviteToken: null,
   activeView: 'overview',
   fileViewMode: 'grid', // 'grid' | 'list'
@@ -71,6 +73,57 @@ const state = {
   socket: null,
   pollTimer: null
 };
+
+function createDemoDashboardData(user) {
+  const now = new Date().toISOString();
+  const nodes = [
+    { id: 'node-1', name: 'Storage Node 1', status: 'healthy', capacityBytes: 107374182400, usedBytes: 0, replicaCount: 0, objects: [] },
+    { id: 'node-2', name: 'Storage Node 2', status: 'healthy', capacityBytes: 107374182400, usedBytes: 0, replicaCount: 0, objects: [] },
+    { id: 'node-3', name: 'Storage Node 3', status: 'healthy', capacityBytes: 107374182400, usedBytes: 0, replicaCount: 0, objects: [] },
+    { id: 'node-4', name: 'Storage Node 4', status: 'healthy', capacityBytes: 107374182400, usedBytes: 0, replicaCount: 0, objects: [] }
+  ];
+  return {
+    connected: true,
+    mode: 'demo-mesh',
+    overview: {
+      storageCapacity: '400.0 GB',
+      availableStorage: '400.0 GB',
+      usedStorage: '0 B',
+      storageUsagePercent: '0.0%',
+      storageVolumeNode: 'Demo Cluster Aggregate',
+      nodeHealth: '4 / 4',
+      replicationHealth: 'Healthy',
+      systemAvailability: '100%',
+      storageThroughput: '1.42 MB/s'
+    },
+    summary: {
+      totalUsers: 0,
+      activeUsers: 0,
+      suspendedUsers: 0,
+      totalUploadedFiles: 0,
+      totalStoredObjects: 0,
+      pendingApprovals: 0,
+      approvedFiles: 0,
+      declinedFiles: 0,
+      unreadNotifications: 0,
+      totalStorageUsed: '0 B',
+      totalStorageCapacity: '400.0 GB',
+      totalStorageNodes: 4,
+      healthyNodes: 4
+    },
+    recentRegistrations: [],
+    recentLogins: [],
+    nodes,
+    objects: [],
+    activity: [],
+    settings: {
+      maxUploadMb: 100,
+      allowRegistration: true,
+      requireApproval: true,
+      replicationFactor: 3
+    }
+  };
+}
 
 // =========================================================================
 // UTILITIES
@@ -147,7 +200,100 @@ function showToast(message, type = 'success') {
 // API & SESSION HELPERS
 // =========================================================================
 async function apiRequest(endpoint, options = {}) {
+  if (DEMO_AUTH_MODE) {
+    if (endpoint === '/auth/demo-login') {
+      let credentials = {};
+      try { credentials = JSON.parse(options.body || '{}'); } catch {}
+      const username = String(credentials.username || '');
+      const password = String(credentials.password || '');
+      if (!username.trim() || !password) {
+        throw new Error('Enter a username and password to continue.');
+      }
+      if (username === 'admin@123') {
+        if (password !== '123@123') {
+          throw new Error('Invalid administrator password.');
+        }
+        return {
+          success: true,
+          token: `demo_${Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, '0')).join('')}`,
+          user: {
+            id: 'demo_admin',
+            fullName: 'Demo Administrator',
+            email: 'admin@local.invalid',
+            username: 'admin@123',
+            role: 'admin',
+            permissions: [
+              'view_dashboard',
+              'manage_users',
+              'manage_uploads',
+              'manage_storage',
+              'view_activity',
+              'manage_settings',
+              'manage_administrators'
+            ],
+            isPrimarySuperAdmin: false,
+            status: 'active',
+            isDemo: true
+          }
+        };
+      }
+      return {
+        success: true,
+        token: `demo_${Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, '0')).join('')}`,
+        user: {
+          id: 'demo_user',
+          fullName: username.trim(),
+          email: username.includes('@') ? username : `${username.trim()}@local.invalid`,
+          username: username.trim(),
+          role: 'user',
+          status: 'active',
+          isDemo: true
+        }
+      };
+    }
+    if (endpoint === '/auth/logout') {
+      return { success: true, message: 'Demo session cleared.' };
+    }
+    if (endpoint === '/dashboard') {
+      return createDemoDashboardData(state.user);
+    }
+    if (endpoint === '/admin/users') return { users: [] };
+    if (endpoint === '/admin/login-activity') return { records: [] };
+    if (endpoint === '/admin/requests') return { requests: [] };
+    if (endpoint === '/admin/notifications') return { notifications: [], unreadCount: 0 };
+    if (endpoint === '/admin/administrators') return { administrators: [], invitations: [] };
+    if (endpoint === '/user/dashboard') {
+      return {
+        user: state.user,
+        stats: {
+          totalUploads: 0,
+          pendingUploads: 0,
+          approvedUploads: 0,
+          declinedUploads: 0,
+          sharedFilesCount: 0,
+          unreadNotifications: 0
+        },
+        maxUploadMb: 100,
+        requireApproval: true,
+        recentUploads: [],
+        notifications: []
+      };
+    }
+    if (endpoint === '/user/uploads') return { uploads: [], stats: { total: 0, pending: 0, approved: 0, declined: 0 } };
+    if (endpoint === '/user/shared-files') return { files: [] };
+    if (endpoint === '/user/notifications') return { notifications: [], unreadCount: 0 };
+    if (endpoint === '/admin/settings') return { settings: createDemoDashboardData(state.user).settings };
+    if (endpoint === '/health') return { status: 'ok', demo: true };
+    if (endpoint.startsWith('/notifications')) return { notifications: [], unreadCount: 0 };
+    if (options.method === 'POST' || options.method === 'PATCH' || options.method === 'DELETE') {
+      return { success: true, message: 'Demo action completed locally.', nodes: createDemoDashboardData(state.user).nodes };
+    }
+  }
+
   const headers = new Headers(options.headers || {});
+  if (DEMO_AUTH_MODE && state.demoToken) {
+    headers.set('Authorization', `Bearer ${state.demoToken}`);
+  }
   if (!(options.body instanceof FormData) && !headers.has('Content-Type') && options.body !== undefined) {
     headers.set('Content-Type', 'application/json');
   }
@@ -155,10 +301,10 @@ async function apiRequest(endpoint, options = {}) {
   const response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers,
-    credentials: 'include'
+    credentials: DEMO_AUTH_MODE ? 'omit' : 'include'
   });
 
-  if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/admin/login') && !endpoint.startsWith('/auth/register')) {
+  if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/admin/login') && !endpoint.startsWith('/auth/demo-login') && !endpoint.startsWith('/auth/register')) {
     clearSession();
     showAuthScreen('login', 'Your session expired. Please log in again.', 'error');
     throw new Error('Session expired');
@@ -172,9 +318,14 @@ async function apiRequest(endpoint, options = {}) {
 }
 
 async function fetchAuthenticatedBlob(endpoint) {
+  const headers = new Headers();
+  if (DEMO_AUTH_MODE && state.demoToken) {
+    headers.set('Authorization', `Bearer ${state.demoToken}`);
+  }
   const response = await fetch(`${API_BASE}${endpoint}`, {
     method: 'GET',
-    credentials: 'include'
+    headers,
+    credentials: DEMO_AUTH_MODE ? 'omit' : 'include'
   });
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
@@ -208,7 +359,10 @@ function uploadFileWithProgress(file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE}/objects/upload`, true);
-    xhr.withCredentials = true;
+    xhr.withCredentials = !DEMO_AUTH_MODE;
+    if (DEMO_AUTH_MODE && state.demoToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${state.demoToken}`);
+    }
 
     xhr.upload.addEventListener('progress', e => {
       if (e.lengthComputable && typeof onProgress === 'function') {
@@ -545,7 +699,6 @@ const authAlert = document.getElementById('auth-alert');
 const loginForm = document.getElementById('login-form');
 const registerForm = document.getElementById('register-form');
 const adminLoginForm = document.getElementById('admin-login-form');
-const adminRegisterForm = document.getElementById('admin-register-form');
 const adminInviteForm = document.getElementById('admin-invite-form');
 
 function setAuthAlert(message = '', type = 'error') {
@@ -568,9 +721,8 @@ function switchAuthTab(tabName, alertMessage = '', alertType = 'error') {
   });
 
   loginForm.hidden = tabName !== 'login';
-  registerForm.hidden = tabName !== 'register';
+  if (registerForm) registerForm.hidden = tabName !== 'register';
   adminLoginForm.hidden = tabName !== 'admin';
-  adminRegisterForm.hidden = tabName !== 'admin-register';
   adminInviteForm.hidden = tabName !== 'invite';
   setAuthAlert(alertMessage, alertType);
 }
@@ -584,6 +736,7 @@ function showAuthScreen(tab = 'login', message = '', type = 'error') {
 
 function clearSession() {
   state.user = null;
+  state.demoToken = null;
   state.userDashboard = null;
   state.adminDashboard = null;
   state.administrators = [];
@@ -605,6 +758,17 @@ function clearSession() {
   }
 }
 
+function resetDemoAuthentication() {
+  clearSession();
+  loginForm?.reset();
+  adminLoginForm?.reset();
+  showAuthScreen('login');
+}
+
+if (DEMO_AUTH_MODE) {
+  window.addEventListener('pageshow', resetDemoAuthentication);
+}
+
 document.querySelectorAll('[data-auth-tab]').forEach(btn => {
   btn.addEventListener('click', () => switchAuthTab(btn.dataset.authTab));
 });
@@ -622,30 +786,32 @@ document.querySelectorAll('[data-toggle-pwd]').forEach(btn => {
 loginForm?.addEventListener('submit', async e => {
   e.preventDefault();
   setAuthAlert('');
-  const email = document.getElementById('login-email').value.trim();
+  const username = document.getElementById('login-email').value;
   const password = document.getElementById('login-password').value;
-  if (!email || !password) {
-    return setAuthAlert('Please enter both your email address and password.', 'error');
+  if (!username.trim() || !password) {
+    return setAuthAlert('Please enter a username and password.', 'error');
   }
 
   const btn = document.getElementById('login-submit-btn');
   btn.disabled = true;
-  btn.textContent = 'Signing in...';
+  btn.textContent = 'Starting demo session...';
   try {
-    const res = await apiRequest('/auth/login', {
+    const res = await apiRequest('/auth/demo-login', {
       method: 'POST',
-      body: JSON.stringify({ email, password })
+      body: JSON.stringify({ username, password })
     });
+    state.demoToken = res.token;
     state.user = res.user;
     state.activeView = 'overview';
     loginForm.reset();
-    showToast(`Welcome back, ${res.user.fullName}!`, 'success');
+    showToast(`Welcome, ${res.user.fullName}!`, 'success');
     await enterDashboard();
   } catch (err) {
+    document.getElementById('login-password').value = '';
     setAuthAlert(err.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Login';
+    btn.textContent = 'Continue to User Dashboard';
   }
 });
 
@@ -688,42 +854,10 @@ registerForm?.addEventListener('submit', async e => {
   }
 });
 
-adminRegisterForm?.addEventListener('submit', async e => {
-  e.preventDefault();
-  setAuthAlert('');
-  const fullName = document.getElementById('admin-register-name').value.trim();
-  const username = document.getElementById('admin-register-username').value.trim();
-  const email = document.getElementById('admin-register-email').value.trim();
-  const password = document.getElementById('admin-register-password').value;
-  if (!fullName || !username || !email || !password) {
-    return setAuthAlert('All fields are required to request an administrator account.', 'error');
-  }
-  if (password.length < 12) {
-    return setAuthAlert('Administrator passwords must be at least 12 characters long.', 'error');
-  }
-
-  const btn = document.getElementById('admin-register-submit');
-  btn.disabled = true;
-  btn.textContent = 'Submitting request...';
-  try {
-    const result = await apiRequest('/auth/admin/register', {
-      method: 'POST',
-      body: JSON.stringify({ fullName, username, email, password })
-    });
-    adminRegisterForm.reset();
-    switchAuthTab('admin', result.message || 'Administrator request submitted and pending approval.', 'success');
-  } catch (err) {
-    setAuthAlert(err.message, 'error');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Submit Admin Request';
-  }
-});
-
 adminLoginForm?.addEventListener('submit', async e => {
   e.preventDefault();
   setAuthAlert('');
-  const username = document.getElementById('admin-username').value.trim();
+  const username = document.getElementById('admin-username').value;
   const password = document.getElementById('admin-password').value;
   if (!username || !password) {
     return setAuthAlert('Administrator username and password are required.', 'error');
@@ -733,16 +867,18 @@ adminLoginForm?.addEventListener('submit', async e => {
   btn.disabled = true;
   btn.textContent = 'Verifying administrator...';
   try {
-    const res = await apiRequest('/auth/admin/login', {
+    const res = await apiRequest('/auth/demo-login', {
       method: 'POST',
       body: JSON.stringify({ username, password })
     });
+    state.demoToken = res.token;
     state.user = res.user;
     state.activeView = 'overview';
     adminLoginForm.reset();
     showToast('Signed in to Administrator Dashboard.', 'success');
     await enterDashboard();
   } catch (err) {
+    document.getElementById('admin-password').value = '';
     setAuthAlert(err.message, 'error');
   } finally {
     btn.disabled = false;
@@ -781,16 +917,16 @@ adminInviteForm?.addEventListener('submit', async e => {
 });
 
 async function handleLogout() {
+  let logoutMessage = 'Demo session cleared.';
   try {
     await apiRequest('/auth/logout', { method: 'POST' });
   } catch (err) {
-    showToast(`Could not log out: ${err.message}`, 'error');
-    return;
+    logoutMessage = `Local demo session cleared. ${err.message}`;
   }
   clearSession();
   closeModal();
   closeMobileSidebar();
-  showAuthScreen('login', 'You have been logged out securely.', 'success');
+  showAuthScreen('login', logoutMessage, 'success');
 }
 
 // =========================================================================
@@ -922,8 +1058,8 @@ function updateTopbarStatus() {
     statusBadge.innerHTML = `<i aria-hidden="true" style="background:${color};"></i> ${label} (${healthy}/${total})`;
     if (footerStatus) footerStatus.innerHTML = `<i style="background:${color};"></i> ${label}`;
   } else {
-    statusBadge.innerHTML = `<i aria-hidden="true" style="background:#10b981;"></i> Secure Session`;
-    if (footerStatus) footerStatus.innerHTML = `<i style="background:#10b981;"></i> ${isAdministrator() ? 'Administrator session active' : 'Authenticated as Regular User'}`;
+    statusBadge.innerHTML = `<i aria-hidden="true" style="background:#10b981;"></i> ${DEMO_AUTH_MODE ? 'Demo Session' : 'Secure Session'}`;
+    if (footerStatus) footerStatus.innerHTML = `<i style="background:#10b981;"></i> ${isAdministrator() ? 'Demo administrator session active' : `Demo user: ${escapeHtml(state.user.username || state.user.fullName)}`}`;
   }
 }
 
@@ -1060,6 +1196,9 @@ function connectWebSocket() {
   try {
     const wsUrl = new URL('/ws', new URL(API_BASE, location.href));
     wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+    if (DEMO_AUTH_MODE && state.demoToken) {
+      wsUrl.searchParams.set('token', state.demoToken);
+    }
     const socket = new WebSocket(wsUrl.href);
     state.socket = socket;
 
@@ -1600,7 +1739,7 @@ function renderUserProfile(main) {
       <div>
         <p class="eyebrow">ACCOUNT</p>
         <h1>My Profile</h1>
-        <p>Your permanent DATAMESH account information and personal upload summary.</p>
+        <p>Your temporary demo identity and personal upload summary. Demo login credentials are not saved.</p>
       </div>
     </div>
 
@@ -2159,7 +2298,7 @@ function renderAdminOverview(main) {
               </tbody>
             </table>
           </div>
-        ` : `<div class="empty-state"><strong>No registered users yet</strong><p>New user signups will appear here permanently.</p></div>`}
+        ` : `<div class="empty-state"><strong>No registered users yet</strong><p>Demo logins do not create permanent user accounts.</p></div>`}
       </section>
 
       <section class="panel dash-card">
@@ -2261,7 +2400,7 @@ function renderAdminUsersView(main, heading) {
             </tbody>
           </table>
         </div>
-      ` : `<div class="empty-state"><strong>No users found</strong><p>Registered user accounts will appear here permanently.</p></div>`}
+      ` : `<div class="empty-state"><strong>No users found</strong><p>Temporary demo identities are not saved as user accounts.</p></div>`}
     </div>
   `;
 
@@ -2340,7 +2479,7 @@ function renderAdminLoginActivity(main) {
             </tbody>
           </table>
         </div>
-      ` : `<div class="empty-state"><strong>No login records found</strong><p>Authentication events appear here permanently.</p></div>`}
+      ` : `<div class="empty-state"><strong>No login records found</strong><p>Demo authentication is temporary and is not written to login history.</p></div>`}
     </div>
   `;
 
@@ -3040,6 +3179,10 @@ async function bootstrap() {
   state.adminInviteToken = new URLSearchParams(location.search).get('adminInvite');
   if (state.adminInviteToken) {
     showAuthScreen('invite');
+    return;
+  }
+  if (DEMO_AUTH_MODE) {
+    resetDemoAuthentication();
     return;
   }
   try {

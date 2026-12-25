@@ -16,6 +16,10 @@ const ADMIN_PERMISSIONS = [
 ];
 
 class AuthService {
+  constructor() {
+    this.demoSessions = new Map();
+  }
+
   hashPassword(password) {
     const salt = crypto.randomBytes(16).toString('hex');
     const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
@@ -52,6 +56,65 @@ class AuthService {
     if (!user) return null;
     const { passwordHash, ...safe } = user;
     return safe;
+  }
+
+  loginDemo({ username, password }) {
+    const enteredUsername = String(username || '');
+    const enteredPassword = String(password || '');
+    if (!enteredUsername.trim() || !enteredPassword) {
+      const err = new Error('Enter a username and password to continue.');
+      err.status = 400;
+      throw err;
+    }
+
+    let user;
+    if (enteredUsername === 'admin@123') {
+      if (enteredPassword !== '123@123') {
+        const err = new Error('Invalid administrator password.');
+        err.status = 401;
+        throw err;
+      }
+
+      const existingDemoAdmin = databaseService.getCollection('users')
+        .find(account => account.isPortalAdmin === true);
+      user = {
+        id: existingDemoAdmin?.id || databaseService.generateId('demo_admin'),
+        fullName: 'Demo Administrator',
+        email: 'admin@local.invalid',
+        username: 'admin@123',
+        role: 'admin',
+        permissions: [...ADMIN_PERMISSIONS],
+        isPrimarySuperAdmin: false,
+        isPortalAdmin: false,
+        status: 'active',
+        isDemo: true
+      };
+    } else {
+      user = {
+        id: databaseService.generateId('demo_user'),
+        fullName: enteredUsername,
+        email: enteredUsername.includes('@') ? enteredUsername : `${databaseService.generateId('demo')}@local.invalid`,
+        username: enteredUsername,
+        role: 'user',
+        status: 'active',
+        isDemo: true
+      };
+    }
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + config.auth.sessionTtlMs).toISOString();
+    const session = {
+      id: databaseService.generateId('demo_session'),
+      userId: user.id,
+      expiresAt,
+      demo: true
+    };
+    this.demoSessions.set(token, { session, user: this.sanitizeUser(user) });
+    return { token, expiresAt, user: this.sanitizeUser(user) };
+  }
+
+  isDemoToken(rawToken) {
+    return typeof rawToken === 'string' && this.demoSessions.has(rawToken);
   }
 
   isAdminConfigured() {
@@ -140,8 +203,56 @@ class AuthService {
 
   initializePortalAdmin() {
     const users = databaseService.getCollection('users');
-    const portalAdmin = users.find(user => user.isPortalAdmin === true);
-    if (portalAdmin) return this.sanitizeUser(portalAdmin);
+    const portalAdmins = users.filter(user => user.isPortalAdmin === true);
+    if (portalAdmins.length > 1) {
+      console.error('[Auth] Multiple Portal Admin records exist. Automatic bootstrap was skipped.');
+      return null;
+    }
+
+    const portalAdmin = portalAdmins[0];
+    if (portalAdmin) {
+      const portalEmail = 'admin@local.invalid';
+      const identityCollision = users.some(user =>
+        user !== portalAdmin && (
+          user.username?.toLowerCase() === config.auth.portalAdminUsername.toLowerCase() ||
+          user.email?.toLowerCase() === config.auth.portalAdminUsername.toLowerCase() ||
+          user.username?.toLowerCase() === portalEmail ||
+          user.email?.toLowerCase() === portalEmail
+        )
+      );
+      if (identityCollision) {
+        console.error('[Auth] Portal Admin identity conflicts with another account. Automatic bootstrap was skipped.');
+        return null;
+      }
+
+      let changed = false;
+      if (portalAdmin.username !== config.auth.portalAdminUsername) {
+        portalAdmin.username = config.auth.portalAdminUsername;
+        changed = true;
+      }
+      if (portalAdmin.email !== portalEmail) {
+        portalAdmin.email = portalEmail;
+        changed = true;
+      }
+      if (portalAdmin.role !== 'admin') {
+        portalAdmin.role = 'admin';
+        changed = true;
+      }
+      if (portalAdmin.isPrimarySuperAdmin === true) {
+        portalAdmin.isPrimarySuperAdmin = false;
+        changed = true;
+      }
+      if (config.auth.portalAdminPassword &&
+          !this.verifyPassword(config.auth.portalAdminPassword, portalAdmin.passwordHash)) {
+        portalAdmin.passwordHash = this.hashPassword(config.auth.portalAdminPassword);
+        changed = true;
+      }
+      if (changed) {
+        portalAdmin.updatedAt = new Date().toISOString();
+        databaseService.save();
+      }
+      return this.sanitizeUser(portalAdmin);
+    }
 
     if (!config.auth.portalAdminPassword) {
       console.warn('[Auth] ADMIN_PORTAL_PASSWORD is not configured. Portal Admin bootstrap is disabled.');
@@ -327,87 +438,6 @@ class AuthService {
       actorId: createdBy.id,
       actorName: createdBy.fullName,
       actorRole: createdBy.role
-    });
-    return this.sanitizeUser(user);
-  }
-
-  registerAdministrator({ fullName, username, email, password, ip = null, userAgent = null }) {
-    const cleanName = String(fullName || '').trim();
-    const cleanUsername = String(username || '').trim();
-    const normalizedUsername = cleanUsername.toLowerCase();
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const rawPassword = String(password || '');
-
-    if (cleanName.length < 2 || cleanName.length > 100) {
-      const err = new Error('Please provide your full name (2–100 characters).');
-      err.status = 400;
-      throw err;
-    }
-    if (cleanUsername.length < 3 || cleanUsername.length > 100) {
-      const err = new Error('Username must be 3–100 characters.');
-      err.status = 400;
-      throw err;
-    }
-    if (!EMAIL_REGEX.test(cleanEmail)) {
-      const err = new Error('Please provide a valid email address.');
-      err.status = 400;
-      throw err;
-    }
-    if (rawPassword.length < 12) {
-      const err = new Error('Administrator passwords must be at least 12 characters long.');
-      err.status = 400;
-      throw err;
-    }
-
-    const users = databaseService.getCollection('users');
-    const identifiers = [normalizedUsername, cleanEmail];
-    if (
-      users.some(user => identifiers.includes(user.username?.toLowerCase()) ||
-        identifiers.includes(user.email?.toLowerCase())) ||
-      databaseService.getCollection('adminInvitations').some(invite =>
-        identifiers.includes(invite.email?.toLowerCase()) &&
-        !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > Date.now()
-      )
-    ) {
-      const err = new Error('An account already uses this email address or username.');
-      err.status = 409;
-      throw err;
-    }
-
-    const now = new Date().toISOString();
-    const user = {
-      id: databaseService.generateId('adm'),
-      fullName: cleanName,
-      email: cleanEmail,
-      username: cleanUsername,
-      passwordHash: this.hashPassword(rawPassword),
-      role: 'admin',
-      permissions: ['view_dashboard'],
-      isPrimarySuperAdmin: false,
-      status: 'pending',
-      createdAt: now,
-      lastLoginAt: null,
-      updatedAt: now
-    };
-    users.push(user);
-    databaseService.save();
-
-    this.recordLoginEvent({
-      userId: user.id,
-      role: user.role,
-      emailOrUsername: user.username,
-      fullName: user.fullName,
-      eventType: 'admin_registration_pending',
-      ip,
-      userAgent
-    });
-    activityService.recordActivity({
-      type: 'administrator registration pending',
-      status: 'warning',
-      message: `Administrator registration is awaiting Founder Admin approval: ${user.email}`,
-      actorId: user.id,
-      actorName: user.fullName,
-      actorRole: user.role
     });
     return this.sanitizeUser(user);
   }
@@ -1138,6 +1168,18 @@ class AuthService {
   authenticateToken(rawToken) {
     if (!rawToken || typeof rawToken !== 'string') return null;
 
+    const demoAuth = this.demoSessions.get(rawToken);
+    if (demoAuth) {
+      if (Date.parse(demoAuth.session.expiresAt) <= Date.now()) {
+        this.demoSessions.delete(rawToken);
+        return null;
+      }
+      return {
+        session: demoAuth.session,
+        user: this.sanitizeUser(demoAuth.user)
+      };
+    }
+
     this.pruneExpiredSessions();
     const tokenHash = this.hashToken(rawToken);
     const sessions = databaseService.getCollection('sessions');
@@ -1156,6 +1198,7 @@ class AuthService {
 
   logout(rawToken, user = null, { ip = null, userAgent = null } = {}) {
     if (!rawToken) return;
+    if (this.demoSessions.delete(rawToken)) return;
     const tokenHash = this.hashToken(rawToken);
     const sessions = databaseService.getCollection('sessions');
     const idx = sessions.findIndex(s => s.tokenHash === tokenHash);
